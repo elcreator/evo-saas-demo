@@ -43,6 +43,17 @@ final class StandServiceProvider extends ServiceProvider
                 . ' <a class="tool" href="/saas/logout">Sign out</a>';
         });
 
+        // Registered once every provider booted, so it runs after aPaywall's own rules listener (CheckoutRules).
+        $this->app->booted(static function (): void {
+            Event::listen('sCommerce.CheckoutValidationRules', static function ($payload): void {
+                if (is_array($payload) && is_array($payload['rules'] ?? null)) {
+                    // `rules` is a reference into sCommerce.
+                    $payload['rules'] = CheckoutRules::optionalWaiver($payload['rules'],
+                        (string) config('cms.settings.aPaywall.withdrawal.field', 'paywall_withdrawal_waiver'));
+                }
+            });
+        });
+
         Event::listen('sCommerce.ResolveCheckoutContext', static function (array $payload): void {
             $email = TestUsers::emailOf((int) ($payload['context']['actorId'] ?? 0));
             if ($email !== null) {

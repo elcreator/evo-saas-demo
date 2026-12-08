@@ -157,3 +157,5 @@ Not a product: the glue of this stand only.
 - `Store`: plain arrays of products, the cart, checkout, orders and their ledger for the store
   templates (uncached pages only).
 - `TestUsers`: the demo readers whose store orders are test orders (`demoStand.test_users`).
+- `CheckoutRules`: keeps aPaywall's withdrawal waiver optional when the order needs none (see the
+  README, *Stand workarounds*).

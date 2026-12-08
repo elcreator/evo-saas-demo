@@ -23,7 +23,7 @@
     <p class="note">Tiers have no payment on this stand yet. A tier change counts on your next page view, without signing in again.</p>
     {var $store = app('EvoSaasDemo\Store')}
     {if $store->testMode()}<p class="notice">Your store orders are test orders on this stand, paid on the local Stripe mock.</p>{/if}
-    <h2>Your gift cards</h2>
+    {* aVoucher's list carries its own heading, Your gift cards. *}
     [!aVoucherCodes? &for=`account`!]
     <h2>Your orders</h2>
     {foreach $store->orders() as $order}

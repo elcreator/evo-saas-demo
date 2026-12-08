@@ -287,6 +287,12 @@ These work around gaps outside the stand; each is marked in the code:
 - **A fake live Stripe connection.** aFina adds sCommerce payment methods from a live connection
   only, so the seed adds one with a key that is never valid; `api.stripe.com` resolves to
   127.0.0.1 inside the containers.
+- **The withdrawal waiver field may be absent.** aPaywall 0.1.3 adds its waiver checkbox to
+  sCommerce's checkout rules as `nullable|accepted` when the order holds none of its products;
+  `accepted` is an implicit Laravel rule, so a checkout without the box would always fail. The stand
+  turns it into `sometimes|accepted` (`CheckoutRules`); an order that needs the waiver keeps it
+  required. The store's products are not aPaywall products yet: downloads, course access and the
+  waiver at checkout come with a later slice.
 - **Store pages are uncached.** sCommerce's JSON routes need the session's CSRF token; the store
   templates are files (never page-cached) and print it in the head.
 
