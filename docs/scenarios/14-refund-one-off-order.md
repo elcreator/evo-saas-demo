@@ -52,9 +52,9 @@ The seed does the same with the manager's own form, posted a second time as a do
 
 The refund is a second ledger row, `refund refunded 5.00`, written by aFina's ledger consumer
 when `PaymentRefunded` arrives. *outstanding* is sCommerce's own balance: the order total less captured
-minus refunded, so after a refund the refunded amount counts as due again. The site treats a refunded
-order as settled: the reader's order block (account, thank-you) says *Refunded 5.00 €*, and its pay
-page offers no payment.
+minus refunded, so after a refund the refunded amount counts as due again. The site asks the reader only for
+what was never paid (total less captured): the order block (account, thank-you) says *Refunded
+5.00 €*, and the pay page offers no payment.
 
 ## 3. Who may refund
 

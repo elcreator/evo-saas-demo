@@ -22,11 +22,22 @@ final class StoreTest extends TestCase
         self::assertSame('/assets/site/hero.svg', Store::localPath('/assets/../core/config.php'));
     }
 
-    public function testARefundedOrderIsNotDueAgain(): void
+    /** Ledger figures in cents: total, captured (refunds not deducted); refunds never make money due again. */
+    public function testDueIsWhatWasNeverPaid(): void
     {
-        self::assertSame(900, Store::dueMinor(900, 0));
-        self::assertSame(0, Store::dueMinor(0, 0));
-        self::assertSame(0, Store::dueMinor(500, 500), 'sCommerce reports the refunded 5.00 as due again');
-        self::assertSame(0, Store::dueMinor(200, 200), 'a partial refund settles the order too');
+        self::assertSame(900, Store::dueMinor(900, 0), 'unpaid');
+        self::assertSame(0, Store::dueMinor(900, 900), 'paid');
+    }
+
+    public function testAPaidAndRefundedOrderHasNothingDue(): void
+    {
+        // 5.00 captured, 5.00 refunded: sCommerce's balance says 5.00 due.
+        self::assertSame(0, Store::dueMinor(500, 500));
+    }
+
+    public function testAPartlyPaidOrderWithARefundStillShowsItsUnpaidRemainder(): void
+    {
+        // 25.00 total, 10.00 captured, 3.00 of it refunded: 15.00 was never paid.
+        self::assertSame(1500, Store::dueMinor(2500, 1000));
     }
 }

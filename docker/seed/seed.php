@@ -1289,11 +1289,35 @@ function storeOrder(array $spec, ?string $key = null): string
         . (($placed['success'] ?? false) ? 'success' : 'payment refused') . ' - ' . ($placed['message'] ?? '')
         . (isset($placed['redirectTo']) ? "; redirect {$placed['redirectTo']}" : ''));
     if ($key !== null) {
-        state(['orders' => [$key => ['number' => $i['number'], 'identifier' => $i['identifier'], 'id' => $i['id'], 'reader' => $spec['reader']]]]);
+        // `complete` turns true only when every step below is done; a later run resumes an order left before that.
+        state(['orders' => [$key => ['number' => $i['number'], 'identifier' => $i['identifier'], 'id' => $i['id'], 'reader' => $spec['reader'],
+            'complete' => false]]]);
+        // Test hook for that resume: stop as if the run were killed right after the order was placed.
+        if (getenv('SEED_STOP_AFTER_PLACE') === $key) {
+            say("  seed: stopped after placing $key (SEED_STOP_AFTER_PLACE)");
+            exit(75);
+        }
     }
     if (!empty($spec['unpaid'])) {
         return $i['number'];
     }
+    completeOrder($spec, $i, $reader, (string) ($placed['redirectTo'] ?? ''), $methods);
+    if ($key !== null) {
+        state(['orders' => [$key => ['complete' => true]]]);
+    }
+    return $i['number'];
+}
+
+/**
+ * Everything after placing an order: what a gift card leaves due paid by card on the Checkout mock, the
+ * aFina deliveries, and for a gift card product its code on the thank-you page. With an empty $redirect
+ * (a resumed order) the payment starts again from the order's pay page, in this run's browser session.
+ *
+ * @param array<string, string> $methods method code => sCommerce key
+ */
+function completeOrder(array $spec, array $i, Reader $reader, string $redirect, array $methods): void
+{
+    $resumed = $redirect === '';
     $back = null;
     if ($spec['method'] === 'giftcard') {
         // What the gift card covers is captured with the order; only what it leaves due goes to the card.
@@ -1304,7 +1328,6 @@ function storeOrder(array $spec, ?string $key = null): string
         }, 10) ?? inspect($i['identifier']);
     }
     if ((float) $i['outstanding'] > 0) {
-        $redirect = (string) ($placed['redirectTo'] ?? '');
         if (!str_contains($redirect, '/pay/cs_')) {
             // A gift card covered part of it (redirect to the pay page): the rest by card there.
             $r = $reader->json('/scommerce/pay-order/' . rawurlencode($methods['card']), ['order' => $i['identifier']]);
@@ -1321,7 +1344,16 @@ function storeOrder(array $spec, ?string $key = null): string
         return $now !== null && (float) $now['outstanding'] <= 0 && !array_filter($now['deliveries'], static fn ($d) => $d['status'] !== 'succeeded') ? $now : null;
     }, 90) ?? fail("order {$i['number']} is not paid in the ledger: " . json_encode(inspect($i['identifier'])));
     $gift = array_filter($spec['items'], static fn ($l) => (\EvoSaasDemo\Catalogue::product($l[0])['kind'] ?? '') === 'gift') !== [];
-    if ($gift) {
+    if ($gift && $resumed) {
+        // A resumed order: aVoucher shows the codes on the thank-you page only to the session that placed it.
+        $email = READERS[$spec['reader']]['email'];
+        $codes = waitFor(static function () use ($i, $email) {
+            deliverNow();
+            return inspect($i['identifier'])['giftcards'] > 0 ? (mailedCodes($email) ?: null) : null;
+        }, 60) ?? [];
+        say('  store: gift card issued; Mailpit holds ' . count($codes) . " code(s) for $email (the thank-you page shows them to the placing session only)");
+        $codes !== [] || fail('no gift card code was mailed');
+    } elseif ($gift) {
         // The browser lands on the thank-you page, which shows the codes of the order this session placed.
         $path = $back !== null ? parse_url($back, PHP_URL_PATH) . '?' . parse_url($back, PHP_URL_QUERY) : '/thank-you/';
         $codes = waitFor(static function () use ($reader, $path) {
@@ -1332,7 +1364,40 @@ function storeOrder(array $spec, ?string $key = null): string
         say('  store: thank-you page shows ' . count($codes) . ' gift card code(s)' . ($codes ? ': ' . implode(', ', array_map('mask', $codes)) : ''));
         $codes !== [] || fail('the thank-you page shows no gift card code');
     }
-    return $i['number'];
+}
+
+/** Finishes a demo order an earlier run placed but did not complete (it was stopped or failed after process-order). */
+function resumeOrder(string $key, array $spec): void
+{
+    $o = state()['orders'][$key];
+    $i = inspect($o['number']) ?? fail("order $key ({$o['number']}) is gone");
+    say("Order $key {$i['number']} was not completed by an earlier run: resuming (captured {$i['captured']} of {$i['total']} EUR)");
+    $reader = reader($spec['reader']);
+    $pay = $reader->get('/pay/?order=' . rawurlencode($i['identifier']));
+    $methods = payMethodKeys($pay['body']);
+    if ((float) $i['outstanding'] > 0 && $spec['method'] === 'giftcard') {
+        // A gift card is held per browser session: enter it in this one, then pay with it from the pay page.
+        $code = $spec['giftcard'] === 'latest' ? (array_key_first(mailedCodes(READERS[$spec['reader']]['email'])) ?? fail('no gift card code in Mailpit'))
+            : $spec['giftcard'];
+        $r = $reader->form('/avoucher/giftcard', ['giftcard_code' => $code]);
+        say('  store: gift card ' . mask($code) . " -> HTTP {$r['status']} " . ($r['json']['message'] ?? ''));
+        $r = $reader->json('/scommerce/pay-order/' . rawurlencode($methods['giftcard'] ?? fail('the pay page offers no gift card')), ['order' => $i['identifier']]);
+        say("  store: pay page, gift card -> HTTP {$r['status']} " . ($r['json']['message'] ?? ''));
+        $i = inspect($i['identifier']);
+    }
+    completeOrder($spec, $i, $reader, '', $methods);
+    state(['orders' => [$key => ['complete' => true]]]);
+}
+
+/** @return array<string, string> method code => sCommerce key, from the buttons of the pay page */
+function payMethodKeys(string $html): array
+{
+    preg_match_all('~data-pay-method="([^"]+)"~', $html, $m);
+    $keys = [];
+    foreach ($m[1] as $key) {
+        $keys[str_contains($key, 'giftcard') ? 'giftcard' : (str_contains($key, 'card') ? 'card' : $key)] = html_entity_decode($key);
+    }
+    return $keys;
 }
 
 function report(array $i): void
@@ -1573,7 +1638,9 @@ switch ($action) {
         foreach (SEED_ORDERS as $key => $spec) {
             say();
             $number = state()['orders'][$key]['number'] ?? null;
-            if ($number !== null && inspect($number) !== null) {
+            if ($number !== null && inspect($number) !== null && (state()['orders'][$key]['complete'] ?? true) === false) {
+                resumeOrder($key, $spec);
+            } elseif ($number !== null && inspect($number) !== null) {
                 say("Order $key exists: $number");
             } else {
                 say("-- Demo order: $key");

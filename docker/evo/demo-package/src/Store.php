@@ -158,19 +158,20 @@ final class Store
     }
 
     /**
-     * What the reader is asked to pay. sCommerce counts refunded money as due again (the balance is the
-     * total less captured-minus-refunded); a refunded store order is settled, not offered for payment.
+     * What the reader is asked to pay: the part of the total that was never paid. sCommerce's balance
+     * (total less captured-minus-refunded) counts refunded money as due again; money the shop gave back
+     * is not asked for a second time. Without refunds both are the same.
      */
-    public static function dueMinor(int $outstandingMinor, int $refundedMinor): int
+    public static function dueMinor(int $totalMinor, int $capturedMinor): int
     {
-        return $refundedMinor > 0 ? 0 : $outstandingMinor;
+        return max(0, $totalMinor - $capturedMinor);
     }
 
     /** @return array<string, mixed> */
     public function order(sOrder $order): array
     {
         $summary = (new PaymentFlow())->summary($order);
-        $outstanding = self::dueMinor($summary->outstandingMinor(), $summary->refundedMinor) / 100;
+        $outstanding = self::dueMinor($summary->totalMinor, $summary->capturedMinor) / 100;
         $payments = DB::table('s_order_payments')->where('order_id', $order->id)->orderBy('id')->get()
             ->map(fn ($p) => ['provider' => (string) $p->provider, 'kind' => (string) $p->kind, 'status' => (string) $p->status,
                 'amount' => $this->money((float) $p->amount, (string) ($p->currency ?: 'EUR'))])->all();
