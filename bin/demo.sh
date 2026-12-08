@@ -95,6 +95,8 @@ remove_secrets() { # only this project's files: secrets/ also holds the folders 
 
 make_secrets() {
     mkdir -p "$secrets"
+    # Files stay 0644 for the container users; closing the folders keeps other host users out (bind mounts ignore them).
+    chmod 0700 "$root/secrets" "$secrets"
     secret evo_db_password "$(random 24)"
     secret evo_db_root_password "$(random 24)"
     secret evo_admin_password "$(random 12)"
