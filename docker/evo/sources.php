@@ -212,7 +212,9 @@ function pin(string $lock): void
             } else {
                 $row['source'] = 'github';
                 $row['commit'] = $head;
-                $row['version'] = $latest !== null && preg_match('~^v?(\d+)\.(\d+)~', $latest[0], $m) ? "$m[1].$m[2].x-dev" : '-';
+                // A release tag as the ref is that version (dependants may require it, e.g. ^0.1.8).
+                $row['version'] = preg_match('~^v?(\d+\.\d+\.\d+)$~', $row['ref'], $tag) ? $tag[1]
+                    : ($latest !== null && preg_match('~^v?(\d+)\.(\d+)~', $latest[0], $m) ? "$m[1].$m[2].x-dev" : '-');
             }
         }
         printf("%-12s %-9s %s %s%s\n", $row['name'], $row['source'], $row['repo'], substr($row['commit'], 0, 12),

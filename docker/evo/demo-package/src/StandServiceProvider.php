@@ -9,9 +9,11 @@ use Illuminate\Support\Facades\Route;
 /**
  * The stand's own glue:
  *
- * - `saasAccountNav`: the header's sign-in link or the reader's name and level (aPaywall);
+ * - `saasAccountNav`: the header's sign-in link or the reader's name and level (aPaywall), and the cart link;
  * - the confirmation mail of a Free sign-up and its link (SignupConfirmation);
- * - the Site helper the Latte templates call, and a sign-out link for readers.
+ * - trusted test checkouts: the store orders of the stand's test readers are test orders
+ *   (`sCommerce.ResolveCheckoutContext`, TestUsers), paid on the local Stripe mock;
+ * - the Site and Store helpers the Latte templates call, and a sign-out link for readers.
  *
  * The snippet depends on the reader, so templates call it uncached only ([!...!] through aLatteX's
  * evoUncachedSnippet), like aPaywall's own snippets, and cacheable pages stay the same for everyone.
@@ -21,21 +23,32 @@ final class StandServiceProvider extends ServiceProvider
     public function register(): void
     {
         $this->app->singleton(Site::class, static fn () => new Site());
+        $this->app->singleton(Store::class, static fn () => new Store());
     }
 
     public function boot(): void
     {
         $this->addSnippet('saasAccountNav', static function (): string {
             $reader = app(Site::class)->reader();
+            $count = class_exists(\Seiger\sCommerce\Facades\sCart::class) ? app(Store::class)->cartCount() : 0;
+            $cart = '<a class="tool tool--cart" href="/cart/">Cart <span class="count" data-cart-count>' . $count . '</span></a> ';
             if ($reader === null) {
-                return '<a class="tool" href="/login/">Sign in</a> <a class="tool tool--join" href="/register/">Join free</a>';
+                return $cart . '<a class="tool" href="/login/">Sign in</a> <a class="tool tool--join" href="/register/">Join free</a>';
             }
             $name = htmlspecialchars($reader['name'] !== '' ? $reader['name'] : $reader['email'], ENT_QUOTES, 'UTF-8');
             $tier = '<span class="tier tier--' . htmlspecialchars($reader['level'], ENT_QUOTES, 'UTF-8') . '">'
                 . htmlspecialchars($reader['label'], ENT_QUOTES, 'UTF-8') . '</span>';
 
-            return '<a class="tool" href="/account/">' . $name . ' ' . $tier . '</a>'
+            return $cart . '<a class="tool" href="/account/">' . $name . ' ' . $tier . '</a>'
                 . ' <a class="tool" href="/saas/logout">Sign out</a>';
+        });
+
+        Event::listen('sCommerce.ResolveCheckoutContext', static function (array $payload): void {
+            $email = TestUsers::emailOf((int) ($payload['context']['actorId'] ?? 0));
+            if ($email !== null) {
+                $payload['context']['environment'] = 'test';
+                $payload['context']['testRecipients'] = [$email];
+            }
         });
 
         Event::listen('evolution.OnUserFormSave', static function (array $params): void {

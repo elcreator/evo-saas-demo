@@ -11,8 +11,8 @@ final class Tiers
 {
     public const CURRENCY = 'EUR';
 
-    /** Percent; one demo rate for every price, which includes it. */
-    public const VAT_RATE = 20;
+    /** Percent (Slovak standard rate, an owner decision); one demo rate for every price, which includes it. */
+    public const VAT_RATE = 23;
 
     /** Prices and benefits by level code. Yearly costs ten months. A level without an entry is not offered. */
     public const PLANS = [

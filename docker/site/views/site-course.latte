@@ -18,7 +18,14 @@
                 <li><a href="{$lesson['url']}">{$lesson['title']}</a> <span class="badge badge--gold">&#128274; Gold</span><br><small>{$lesson['intro']}</small></li>
             {/foreach}
         </ol>
-        <p class="callout">Every lesson of this course is included in <a href="/pricing/">Gold</a>. Buying this course on its own comes in a later slice of the stand.</p>
+        {var $sku = \EvoSaasDemo\Catalogue::courseProduct((string) $alias)}
+        {var $product = $sku ? app('EvoSaasDemo\Store')->product($sku) : null}
+        {if $product}
+            <p class="callout" data-course-product="{$product['sku']}">Every lesson of this course is included in <a href="/pricing/">Gold</a>, or buy this course on its own for good: <strong>{$product['price']}</strong>. <a class="button" href="{$product['url']}">Buy this course</a></p>
+            <p class="note">Opening the lessons of a course bought on its own comes with a later slice of the stand.</p>
+        {else}
+            <p class="callout">Every lesson of this course is included in <a href="/pricing/">Gold</a>.</p>
+        {/if}
     </article>
     <aside class="sidebar">
         {evoUncachedSnippet('aPaywallAds', ['slot' => 'sidebar'])}

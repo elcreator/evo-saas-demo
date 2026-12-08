@@ -1,0 +1,26 @@
+{layout 'site-base.latte'}
+{block bodyClass}page page--pay{/block}
+{block topAd}{/block}
+{block head}{include 'site-store-head.latte'}{/block}
+{block content}
+{var $store = app('EvoSaasDemo\Store')}
+{var $order = $store->orderByIdentifier((string) ($_GET['order'] ?? ''))}
+<header class="pagehead"><h1>Pay your order</h1></header>
+{if !$order}
+    <p>Order not found. <a href="/store/">Back to the store</a></p>
+{elseif $order['outstanding'] <= 0}
+    <p class="notice">Order {$order['number']} is paid. Nothing is due.</p>
+    {include 'site-order.latte', order: $order}
+{else}
+    <p class="lead">Order {$order['number']}: <strong>{$order['outstandingText']}</strong> to pay. The amount comes from the store's payments ledger.</p>
+    <div class="paylist" data-pay data-order="{$order['identifier']}" data-thanks="/thank-you/">
+        {foreach $store->payMethods() as $payment}
+            <button type="button" class="method method--button {$payment['css_class'] ?? ''}" data-pay-method="{$payment['key']}">
+                <span class="method__text"><strong>{$payment['title']}</strong>{if !empty($payment['description'])}<small>{$payment['description']}</small>{/if}</span>
+            </button>
+        {/foreach}
+    </div>
+    <p class="form-error" data-error {if empty($_GET['error'])}hidden{/if}>{$_GET['error'] ?? ''}</p>
+    {include 'site-order.latte', order: $order}
+{/if}
+{/block}

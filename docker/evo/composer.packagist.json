@@ -17,6 +17,11 @@
         }
     ],
     "require": {
+        "seiger/scommerce": "^1.4.2",
+        "seiger/sgallery": "^1.5",
+        "elcreator/afina": "*",
+        "elcreator/afinastripe": "*",
+        "elcreator/avoucher": "*",
         "elcreator/alattex": "*",
         "elcreator/asocialauth": "*",
         "evolution-cms/emcp": "*",

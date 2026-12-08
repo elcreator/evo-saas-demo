@@ -1,5 +1,5 @@
-# The stand's EVO image: Evolution CMS 3.5.x on PHP 8.4 + Apache with aLatteX, aSocialAuth, eMCP and
-# aPaywall.
+# The stand's EVO image: Evolution CMS 3.5.x on PHP 8.4 + Apache with aLatteX, aSocialAuth, eMCP,
+# aPaywall, sCommerce and the payment packages aFina, aFinaStripe and aVoucher.
 # Composer runs here, in the image, never in a checkout. The site is installed on MariaDB at first
 # start (entrypoint.sh).
 #
@@ -17,6 +17,9 @@ RUN --mount=type=secret,id=github_token,required=false \
 
 FROM scratch AS sources-local
 COPY --from=evo . /evo/
+COPY --from=afina . /packages/aFina
+COPY --from=afinastripe . /packages/aFinaStripe
+COPY --from=avoucher . /packages/aVoucher
 COPY --from=alattex . /packages/aLatteX
 COPY --from=asocialauth . /packages/aSocialAuth
 COPY --from=emcp . /packages/eMCP
@@ -53,21 +56,27 @@ RUN printf 'ServerName localhost\nSetEnvIf Authorization "(.*)" HTTP_AUTHORIZATI
     && printf 'memory_limit=512M\ndate.timezone=UTC\nupload_max_filesize=32M\npost_max_size=32M\n' > /usr/local/etc/php/conf.d/evo.ini
 
 ARG PACKAGES
+# PACKAGES=local: "name=version ..." for path packages whose dependants need a version (bin/demo.sh
+# derives them from the checkouts' tags), e.g. "aFina=0.1.x-dev" for aFinaStripe's ^0.1.8.
+ARG PACKAGE_VERSIONS=""
 
 # Package sources, without their own vendor/, tmp/ or VCS metadata.
 COPY --from=sources /packages/ /packages/
 COPY docker/evo/demo-package /packages/demo-stand
 RUN rm -rf /packages/*/vendor /packages/*/tmp /packages/*/.git /packages/*/composer.lock /packages/.gitkeep /packages/*/.gitkeep \
     && if [ "$PACKAGES" = local ]; then \
-        for p in aLatteX aSocialAuth eMCP aPaywall; do \
+        for p in aLatteX aSocialAuth eMCP aPaywall aFina aFinaStripe aVoucher; do \
             [ -f "/packages/$p/composer.json" ] || { echo "PACKAGES=local but the $p build context has no composer.json: set its path in .env" >&2; exit 1; }; \
+        done; \
+        for pv in $PACKAGE_VERSIONS; do \
+            php -r '[$p, $v] = explode("=", $argv[1], 2); $f = "/packages/$p/composer.json"; $j = json_decode(file_get_contents($f), true); $j["version"] = $v; file_put_contents($f, json_encode($j, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));' "$pv"; \
         done; \
     elif [ "$PACKAGES" != packagist ] && [ "$PACKAGES" != github ]; then echo "PACKAGES must be github, local or packagist" >&2; exit 1; fi
 
 WORKDIR /var/www/html
 COPY --from=sources /evo/ /var/www/html/
 COPY --from=sources /composer.json /var/www/html/core/custom/composer.json
-# The platform is the image's own PHP: roave/security-advisories (CMS require-dev) refuses PHP
+# sCommerce needs PHP ^8.4. The platform is the image's own PHP: roave/security-advisories (CMS require-dev) refuses PHP
 # releases with known advisories. The packages of core/custom/composer.json are merged in by
 # wikimedia/composer-merge-plugin. The GitHub token, when there is one, only lifts Composer's GitHub
 # download limits; it is not written anywhere.
@@ -81,18 +90,19 @@ RUN --mount=type=secret,id=github_token,required=false \
     && composer update --no-dev --no-scripts --no-interaction --minimal-changes --with-all-dependencies \
         $(php -r 'echo implode(" ", array_keys(json_decode(file_get_contents("custom/composer.json"), true)["require"]));') \
     && composer dump-autoload -o --no-dev --no-scripts \
-    && (composer show --no-dev 2>/dev/null | grep -E '^(elcreator/|evolution-cms/emcp|evolution-cms/user-manager|evo-saas-demo/|laravel/mcp)' > /usr/local/share/demo-packages.txt || true) \
+    && (composer show --no-dev 2>/dev/null | grep -E '^(seiger/|elcreator/|evolution-cms/emcp|evolution-cms/user-manager|evo-saas-demo/|laravel/mcp)' > /usr/local/share/demo-packages.txt || true) \
     && chown -R www-data:www-data /var/www/html
 
-# The Frame & Light site: Latte templates (aLatteX file templates) and their CSS and pictures; the
-# entrypoint copies them into views/ and assets/site/ (assets/ is a volume shared with the worker).
+# The Frame & Light site: Latte templates (aLatteX file templates, the store's included) and their CSS,
+# script and pictures; the entrypoint copies them into views/ and assets/site/ (assets/ is a volume
+# shared with the worker).
 COPY docker/site/views/ /usr/local/share/evo-demo/views/
 COPY docker/site/assets/ /usr/local/share/evo-demo/site-assets/
 
 COPY docker/evo/entrypoint.sh /usr/local/bin/evo-entrypoint.sh
 COPY docker/evo/worker.sh /usr/local/bin/evo-worker.sh
 COPY docker/evo/term-shell.sh /usr/local/bin/term-shell.sh
-COPY docker/evo/emcp-settings.php /usr/local/share/evo-demo/
+COPY docker/evo/scommerce-settings.php docker/evo/emcp-settings.php /usr/local/share/evo-demo/
 # The levels, teaser, upsell pages and house ads of aPaywall (copied into core/custom by the entrypoint).
 COPY docker/evo/aPaywall.php /usr/local/share/evo-demo/
 RUN chmod +x /usr/local/bin/evo-entrypoint.sh /usr/local/bin/evo-worker.sh /usr/local/bin/term-shell.sh

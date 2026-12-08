@@ -1,0 +1,47 @@
+{layout 'site-base.latte'}
+{block bodyClass}page page--checkout{/block}
+{block topAd}{/block}
+{block head}{include 'site-store-head.latte'}{/block}
+{block content}
+{var $store = app('EvoSaasDemo\Store')}
+{var $checkout = $store->checkout()}
+<header class="pagehead"><h1>Checkout</h1></header>
+{if $checkout['empty']}
+    <p class="empty">Your cart is empty. <a href="/store/">Browse the store</a></p>
+{else}
+{var $cart = $store->cart()}
+{var $u = $checkout['user']}
+{if $checkout['testMode']}
+    <p class="notice">Test mode: this order is a test order, paid on the local Stripe mock. No real money moves.</p>
+{elseif !$store->signedIn()}
+    <p class="notice notice--warn">Please <a href="/login/?return=/checkout/">sign in</a> first: the stand takes test payments from its demo readers only.</p>
+{/if}
+<div class="checkout">
+    <form id="checkout-form" class="checkout__form" data-checkout data-thanks="/thank-you/" novalidate>
+        <fieldset>
+            <legend>Contact</legend>
+            <div class="row">
+                <label>First name <input name="user[first_name]" value="{$u['first_name'] ?? ''}" required autocomplete="given-name"></label>
+                <label>Last name <input name="user[last_name]" value="{$u['last_name'] ?? ''}" autocomplete="family-name"></label>
+            </div>
+            <label>Email <input type="email" name="user[email]" value="{$u['email'] ?? ''}" required autocomplete="email"></label>
+            <p class="note">Everything here is delivered online: no address is needed. Gift card codes are mailed to this address.</p>
+        </fieldset>
+        {include 'site-payment-methods.latte', payments: $checkout['payments']}
+        <p class="form-error" data-error hidden></p>
+        <button class="button button--wide" type="submit">Place order · {$cart['total']}</button>
+    </form>
+    <aside class="checkout__summary">
+        <h2>Order summary</h2>
+        <ul class="summary">
+            {foreach $cart['items'] as $item}
+                <li><span>{$item['quantity']} × {$item['title']}</span><span>{$item['sum']}</span></li>
+            {/foreach}
+        </ul>
+        <p class="summary__total"><span>Total incl. 23 % VAT</span><strong>{$cart['total']}</strong></p>
+        <h3>Gift card</h3>
+        [!aVoucherGiftCard!]
+    </aside>
+</div>
+{/if}
+{/block}

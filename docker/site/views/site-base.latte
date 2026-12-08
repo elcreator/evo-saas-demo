@@ -11,6 +11,8 @@
     {if $introtext}<meta name="description" content="{$introtext}">{/if}
     <link rel="stylesheet" href="/assets/site/site.css">
     <link rel="icon" href="/assets/site/mark.svg" type="image/svg+xml">
+    {* Store pages (uncached) add their CSRF token and script here; cacheable pages add nothing. *}
+    {block head}{/block}
 </head>
 <body class="{block bodyClass}page{/block}">
 <header class="masthead">
@@ -20,6 +22,7 @@
             {foreach $site->sections() as $section}
                 <a href="{$section['url']}" class="{if $section['id'] === (int) $id || $section['id'] === (int) $parent}is-active{/if}">{$section['title']}</a>
             {/foreach}
+            <a href="/store/" class="{if $alias === 'store'}is-active{/if}">Store</a>
             <a href="/pricing/" class="{if $alias === 'pricing'}is-active{/if}">Pricing</a>
         </nav>
         <div class="masthead__tools">{evoUncachedSnippet('saasAccountNav')}</div>
@@ -32,7 +35,7 @@
 <footer class="footer">
     <div class="wrap footer__row">
         <p>Frame &amp; Light is the demo site of <strong>evo-saas-demo</strong>: Evolution CMS with tiers as user and document groups. Nothing here is for sale.</p>
-        <p class="footer__small">Templates in Latte (aLatteX) · sign-in and Free sign-up by aSocialAuth · levels, teaser and house ads by aPaywall · MCP endpoint by eMCP · pictures drawn by the seed · house ads only, no ad network.</p>
+        <p class="footer__small">Templates in Latte (aLatteX) · sign-in and Free sign-up by aSocialAuth · levels, teaser and house ads by aPaywall · store by sCommerce, card payments via aFina on a local Stripe mock, gift cards by aVoucher · MCP endpoint by eMCP · pictures drawn by the seed · house ads only, no ad network.</p>
     </div>
 </footer>
 </body>

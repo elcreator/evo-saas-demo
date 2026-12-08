@@ -1,0 +1,228 @@
+<?php
+
+namespace EvoSaasDemo;
+
+use Elcreator\aFina\SCommerce\Payments\CheckoutPayments;
+use Illuminate\Support\Facades\DB;
+use Seiger\sCommerce\Facades\sCart;
+use Seiger\sCommerce\Facades\sCheckout;
+use Seiger\sCommerce\Models\sOrder;
+use Seiger\sCommerce\Models\sProduct;
+use Seiger\sCommerce\Payment\PaymentFlow;
+use Seiger\sCommerce\Services\OrderReferenceFormatter;
+
+/**
+ * Read model for the store templates (views/site-store.latte, s_commerce_product.latte, the cart,
+ * checkout, pay and thank-you pages): plain arrays, so the templates hold markup only. Every call
+ * goes through sCommerce's own services (catalogue, cart, checkout, payments ledger); nothing here
+ * changes an order. Every store page is uncached: it depends on the reader's cart and session.
+ */
+final class Store
+{
+    /** @return list<array<string, mixed>> the published products, in catalogue order */
+    public function products(): array
+    {
+        $order = array_flip(Catalogue::skus());
+
+        return sProduct::query()->where('published', 1)->get()
+            ->sortBy(static fn (sProduct $p) => $order[(string) $p->sku] ?? PHP_INT_MAX)
+            ->map(fn (sProduct $p) => $this->card($p))->values()->all();
+    }
+
+    /** @return array<string, mixed>|null the product of the current product page */
+    public function currentProduct(): ?array
+    {
+        $id = (int) evo()->getPlaceholder('product');
+        $product = $id > 0 ? sProduct::query()->find($id) : null;
+
+        return $product ? $this->card($product, true) : null;
+    }
+
+    /** @return array<string, mixed>|null a product by SKU (the course page's "Buy this course") */
+    public function product(string $sku): ?array
+    {
+        $product = sProduct::query()->where('sku', $sku)->where('published', 1)->first();
+
+        return $product ? $this->card($product) : null;
+    }
+
+    /** @return array<string, mixed> */
+    private function card(sProduct $p, bool $full = false): array
+    {
+        $text = DB::table('s_product_translates')->where('product', $p->id)->whereIn('lang', ['base', 'en'])->first();
+        $card = [
+            'id' => (int) $p->id,
+            'sku' => (string) $p->sku,
+            'kind' => Catalogue::product((string) $p->sku)['kind'] ?? 'pack',
+            'kindLabel' => Catalogue::kindLabel((string) $p->sku),
+            'title' => (string) ($text->pagetitle ?? $p->sku),
+            'intro' => (string) ($text->introtext ?? ''),
+            'price' => $this->money((float) $p->price_regular),
+            'url' => (string) $p->link,
+            'cover' => self::localPath($p->cover ? (string) $p->coverSrc : ''),
+        ];
+        if ($full) {
+            $card['content'] = (string) ($text->content ?? '');
+        }
+
+        return $card;
+    }
+
+    /**
+     * A picture URL as a site path: sCommerce builds absolute URLs from the host the CMS knows, which
+     * on the stand is not always the published one. Empty or foreign: the site's hero picture.
+     */
+    public static function localPath(string $url): string
+    {
+        $path = (string) parse_url($url, PHP_URL_PATH);
+
+        return str_starts_with($path, '/assets/') && !str_contains($path, '..') ? $path : '/assets/site/hero.svg';
+    }
+
+    public function money(float $amount, string $currency = 'EUR'): string
+    {
+        return number_format($amount, 2, '.', ' ') . ' ' . ($currency === 'EUR' ? '€' : $currency);
+    }
+
+    /** @return array{items: list<array<string, mixed>>, count: int, total: string} */
+    public function cart(): array
+    {
+        $cart = sCart::getMiniCart();
+        $items = [];
+        foreach ($cart['items'] ?? [] as $item) {
+            $items[] = [
+                'id' => (int) ($item['id'] ?? 0),
+                'title' => (string) ($item['title'] ?? $item['sku'] ?? ''),
+                'sku' => (string) ($item['sku'] ?? ''),
+                'kindLabel' => Catalogue::kindLabel((string) ($item['sku'] ?? '')),
+                'quantity' => (int) ($item['quantity'] ?? 1),
+                'price' => $this->money((float) ($item['priceAsFloat'] ?? 0)),
+                'sum' => $this->money((float) ($item['sumAsFloat'] ?? 0)),
+                'cover' => self::localPath((string) ($item['coverSrc'] ?? '')),
+                'link' => !empty($item['link']) ? (string) $item['link'] : '#',
+            ];
+        }
+
+        return ['items' => $items, 'count' => array_sum(array_column($items, 'quantity')),
+            'total' => $this->money((float) ($cart['totalSum'] ?? 0))];
+    }
+
+    /** Prepares the checkout session (sCheckout::initCheckout) and returns what the form needs. */
+    public function checkout(): array
+    {
+        $cart = sCart::getMiniCart();
+        if (($cart['items'] ?? []) === []) {
+            return ['empty' => true];
+        }
+        $data = sCheckout::initCheckout();
+        // aFina marks a method whose connection cannot take payments as available: false; never offer it.
+        $payments = array_values(array_filter(sCheckout::getPayments(), static fn ($p) => ($p['available'] ?? true) !== false));
+
+        return ['empty' => false, 'user' => $data['user'], 'payments' => $payments, 'testMode' => $this->testMode()];
+    }
+
+    /** Whether the signed-in reader is a trusted test reader (their orders are test orders). */
+    public function testMode(): bool
+    {
+        return TestUsers::emailOf((int) evo()->getLoginUserID('web')) !== null;
+    }
+
+    public function signedIn(): bool
+    {
+        return (int) evo()->getLoginUserID('web') > 0;
+    }
+
+    /**
+     * The order this session just placed ($_SESSION['orderNumber'], set by sCheckout), or the one whose
+     * identifier the payment return URL carries (status only: gift card codes stay with the session).
+     */
+    public function lastOrder(): ?array
+    {
+        $identifier = (string) ($_GET['order'] ?? '');
+        if ($identifier !== '') {
+            return $this->orderByIdentifier($identifier);
+        }
+        $id = (int) ($_SESSION['orderNumber'] ?? 0);
+        $order = $id > 0 ? sOrder::query()->find($id) : null;
+
+        return $order ? $this->order($order) : null;
+    }
+
+    /** @return list<array<string, mixed>> the signed-in reader's orders, newest first */
+    public function orders(): array
+    {
+        $id = (int) evo()->getLoginUserID('web');
+
+        return $id < 1 ? [] : sOrder::query()->where('user_id', $id)->whereNull('deleted_at')->orderByDesc('id')->limit(20)->get()
+            ->map(fn (sOrder $o) => $this->order($o))->all();
+    }
+
+    /** @return array<string, mixed> */
+    public function order(sOrder $order): array
+    {
+        $summary = (new PaymentFlow())->summary($order);
+        $outstanding = $summary->outstandingMinor() / 100;
+        $payments = DB::table('s_order_payments')->where('order_id', $order->id)->orderBy('id')->get()
+            ->map(fn ($p) => ['provider' => (string) $p->provider, 'kind' => (string) $p->kind, 'status' => (string) $p->status,
+                'amount' => $this->money((float) $p->amount, (string) ($p->currency ?: 'EUR'))])->all();
+        $lines = array_map(fn ($l) => ['title' => (string) ($l['title'] ?? $l['sku'] ?? ''), 'sku' => (string) ($l['sku'] ?? ''),
+            'quantity' => (int) ($l['quantity'] ?? 1), 'sum' => $this->money((float) ($l['sumAsFloat'] ?? 0))], (array) $order->products);
+
+        return [
+            'id' => (int) $order->id,
+            'identifier' => (string) $order->identifier,
+            'number' => OrderReferenceFormatter::referenceWithPrefix($order->reference) ?? ('#' . $order->id),
+            'date' => (string) $order->created_at,
+            'total' => $this->money((float) $order->cost, (string) $order->currency),
+            'paid' => $summary->outstandingMinor() <= 0 && $summary->capturedMinor > 0,
+            'refunded' => $summary->refundedMinor > 0,
+            'refundedText' => $this->money($summary->refundedMinor / 100, (string) $order->currency),
+            'outstanding' => $outstanding,
+            'outstandingText' => $this->money($outstanding, (string) $order->currency),
+            'payments' => $payments,
+            'lines' => $lines,
+            'test' => ($order->meta['integration']['environment'] ?? 'live') === 'test',
+            'paymentMessage' => (string) ($order->payment_info['message'] ?? ''),
+            'paymentCode' => (string) ($order->payment_info['error_code'] ?? ''),
+        ];
+    }
+
+    /**
+     * The order's latest aFina payment for the thank-you page (status and pending_stage), or null.
+     *
+     * @return array{payment_id: string, method: string, kind: string, status: string, pending_stage: ?string}|null
+     */
+    public function payment(string $identifier): ?array
+    {
+        $payments = CheckoutPayments::class;
+
+        return $identifier !== '' && app()->bound($payments) ? app($payments)->orderPayment($identifier) : null;
+    }
+
+    /** An order for its pay page, by its identifier (the capability sCommerce's own pay links use). */
+    public function orderByIdentifier(string $identifier): ?array
+    {
+        $order = $identifier !== '' ? sOrder::query()->where('identifier', $identifier)->whereNull('deleted_at')->first() : null;
+
+        return $order ? $this->order($order) : null;
+    }
+
+    /** @return list<array<string, mixed>> methods that can pay the rest of an order (the gift card is entered at checkout) */
+    public function payMethods(): array
+    {
+        return array_values(array_filter(sCheckout::getPayments(), static fn ($p) => ($p['available'] ?? true) !== false
+            && !str_contains(strtolower((string) ($p['name'] ?? '') . ' ' . ($p['key'] ?? '')), 'giftcard')));
+    }
+
+    /** CSRF token of the session, for the store forms and script (uncached pages only). */
+    public function token(): string
+    {
+        return function_exists('csrf_token') ? (string) csrf_token() : '';
+    }
+
+    /** Cart lines for the header link, or 0 (the snippet runs on every page, cached ones included). */
+    public function cartCount(): int
+    {
+        return (int) array_sum(array_map(static fn ($i) => (int) ($i['quantity'] ?? 0), sCart::getMiniCart()['items'] ?? []));
+    }
+}
