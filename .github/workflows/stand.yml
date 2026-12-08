@@ -1,6 +1,7 @@
 # The stand from an empty clone, the way a newcomer runs it: bin/demo.sh up (PACKAGES=github), then
-# verify. Plus a fast job for the script, the compose file, the docs' links and the stand's unit
-# tests. Every package of this slice is public: no token is needed.
+# verify: the teaser, lock and ads per level, a level change without a new sign-in, the page cache.
+# Plus a fast job for the script, the compose file, the docs' links, the templates and the stand's
+# unit tests. Every package of this slice is public (aPaywall included): no token is needed.
 name: stand
 
 on:
@@ -40,6 +41,14 @@ jobs:
           awk '!/^#/ && NF && $1 != "name" {
                  if (NF != 7 || ($2 != "github" && $2 != "packagist") || $5 !~ /^[0-9a-f]{40}$/) { print "bad row: " $0; bad = 1 }
                } END { exit bad }' docker/evo/sources.lock
+      - name: levelled text only through aPaywall
+        # The full text must never reach a reader below the page's level: no {$content} in these templates.
+        run: |
+          for t in docker/site/views/site-article.latte docker/site/views/site-lesson.latte; do
+            grep -q "evoUncachedSnippet('aPaywallContent')" "$t" || { echo "$t: no aPaywallContent"; exit 1; }
+            if grep -nE '\{\$content' "$t"; then echo "$t prints \$content"; exit 1; fi
+          done
+          if grep -rn 'saasAdSlot' docker; then echo "the stand's old ad helper is back"; exit 1; fi
       - uses: shivammathur/setup-php@v2
         with:
           php-version: "8.4"

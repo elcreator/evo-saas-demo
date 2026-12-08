@@ -10,15 +10,17 @@
         <p class="meta"><span class="badge badge--{$access}">{$site->accessLabel($access)}</span></p>
         {if $introtext}<p class="lead">{$introtext}</p>{/if}
         <img class="article__cover" src="/assets/site/covers/{$alias}.jpg" alt="" width="1200" height="750">
-        {evoUncachedSnippet('saasAdSlot', ['slot' => 'inline'])}
+        {evoUncachedSnippet('aPaywallAds', ['slot' => 'inline'])}
         <div class="prose">
 <!--article-body-->
-{$content|noescape}
+{* The text or, below the page's access_level, the first paragraph and the upgrade block (aPaywall).
+   Never print the content field here: the full text must not reach a reader without the level. *}
+{evoUncachedSnippet('aPaywallContent')}
 <!--/article-body-->
         </div>
     </article>
     <aside class="sidebar">
-        {evoUncachedSnippet('saasAdSlot', ['slot' => 'sidebar'])}
+        {evoUncachedSnippet('aPaywallAds', ['slot' => 'sidebar'])}
         <h2 class="sidebar__title">More in this section</h2>
         <ul class="list">
             {foreach $site->children((int) $parent) as $item}

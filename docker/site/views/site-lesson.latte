@@ -10,7 +10,8 @@
     <img class="lesson__poster" src="/assets/site/lesson-poster.svg" alt="Lesson video (placeholder)" width="1280" height="720">
     <div class="prose">
 <!--lesson-body-->
-{$content|noescape}
+{* Lessons are private (the core answers 401 below Gold); aPaywallContent keeps the text gated all the same. *}
+{evoUncachedSnippet('aPaywallContent')}
 <!--/lesson-body-->
     </div>
 </article>

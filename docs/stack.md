@@ -14,14 +14,17 @@ The site and its manager, on PHP 8.4 and MariaDB 10.11.
   `membergroup_access`; context 1 is the web side. The stand's tiers are these groups
   (see [README, Tiers](../README.md#tiers)).
 - **`privateweb`.** A document in a document group that a user group reads on the web is private.
-  `EvolutionCMS\Support\DocumentPrivacy` (3.5.9+) recomputes the flag from the groups; the seed
-  calls `DocumentPrivacy::refreshAll(DocumentPrivacy::WEB)` after it writes them, as the access
-  screen of the manager does.
+  `EvolutionCMS\Support\DocumentPrivacy` (3.5.9+) recomputes the flag from the groups; after it
+  writes them, the seed calls `DocumentPrivacy::refresh($id, DocumentPrivacy::WEB)` for each of its
+  own documents, so no other document on the site changes its privacy. A re-seed of an older stand
+  takes only the seeded articles out of the old `Member articles` group, and removes the group only
+  when no other document is left in it.
 - **401 and `unauthorized_page`.** A visitor without access to a private document gets HTTP 401
   and the page set as `unauthorized_page` (here *Members only*); `$_REQUEST['refurl']` holds the id
   of the refused page, which the upsell page uses.
-- **Session groups.** The document groups of a reader are read into the session at sign-in only.
-  A group change takes effect on members-only pages after the next sign-in.
+- **Session groups.** The core reads the document groups of a reader into the session at sign-in
+  only. On its own, a group change would open or close private pages after the next sign-in;
+  aPaywall refreshes them on every request (below).
 - **Page cache.** With `enable_cache` on, a cacheable document is stored with its template output
   after the first view and served from `core/storage/bootstrap/docid_*.pageCache.php`. Uncached
   snippet tags `[!...!]` in it run on every request. Pages rendered from a file template are never
@@ -39,6 +42,34 @@ fields are Latte variables, `$evo` and `app()` are available, and EVO tags pass 
 every request, cached page or not.
 
 Shown in: every page; `docker/site/views/`.
+
+## aPaywall
+
+Access levels on top of the EVO user and document groups (tag 0.1.3).
+
+- **Levels.** Any number, with any codes, ordered by rank in the configuration; each level above
+  the lowest is granted by an EVO user group, the lowest is everyone's. The stand's Free, Silver and
+  Gold are in `docker/evo/aPaywall.php`; `php artisan apaywall:check` validates them against the EVO
+  groups (the seed's `verify` runs it), and the seed creates the `access_level` TV from them as
+  `apaywall:tv` does.
+- **Session refresh.** On `OnWebPageInit`, before the core checks access to a cached or an uncached
+  document, the package recomputes the reader's document groups with the core's sign-in query and
+  rewrites the session when they differ. A level change counts on the reader's next request.
+- **Teaser.** `[!aPaywallContent!]` prints the document text, or for a reader below the document's
+  `access_level` the first paragraph and an upgrade block ("Upgrade to Silver"). The rest of the text
+  is never in the HTML.
+- **Upsell page.** `[!aPaywallUpsell!]` on the `unauthorized_page` names the refused private
+  document, the level it needs, the pricing page and, for a visitor, a sign-in link back to it.
+- **House ads.** `[!aPaywallAds? &slot=`top`!]` prints a local picture and link for readers below
+  `hide_from` (here Silver), and no markup at all from that level on.
+- **Cache safety.** Level-dependent responses get `Cache-Control: private, no-cache` and
+  `Vary: Cookie`; with `cache_type = 2` the reader's sign-in state, level and document groups become
+  part of the page cache key.
+- One-off products, downloads and credits are in the package too; the stand uses them in a later
+  slice.
+
+Shown in: [scenario 2](scenarios/02-ads-for-free-only.md), [scenario 3](scenarios/03-gold-course-locked.md)
+and [scenario 4](scenarios/04-article-teaser.md).
 
 ## aSocialAuth
 
@@ -70,11 +101,8 @@ Inspector at <http://localhost:8636/>.
 
 Not a product: the glue of this stand only.
 
-- `Tiers`: prices, VAT, the EVO groups of each tier, their document groups and the ad rule.
-- `Membership`: the reader's tier from their groups, read from the database on every call.
-- `AdSlot` and the snippet `saasAdSlot`: house ads for visitors and Free readers.
+- `Tiers`: prices, VAT and benefits per level code, and the document groups each level reads.
 - `SignupConfirmation`: the confirmation mail of a Free sign-up and its `/saas/confirm` link.
-- `Site`: plain arrays for the templates; nothing in it depends on the reader, so cacheable pages
-  may use it.
-
-`Membership` and `AdSlot` are temporary: the aPaywall package takes them over in a later slice.
+- `Site`: plain arrays for the templates, with levels and the reader's level from aPaywall; only
+  `reader()`, `opens()` and `seesAds()` depend on the reader, and only uncached pages call them.
+- The snippet `saasAccountNav`: the header's sign-in links or the reader's name and level.

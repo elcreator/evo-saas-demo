@@ -4,18 +4,22 @@
  * by bin/demo.sh:
  *
  *   seed                  Frame & Light: Latte templates, sections, articles and courses with their
- *                         `access_level`, pictures, tiers as EVO user and document groups, the
- *                         members-only page, the three tier readers, the membership manager, MCP
- *                         tokens and the Inspector catalogue; idempotent (natural keys)
- *   verify                privateweb flags, the readers' tiers, the site settings, the MCP tokens
- *   tier EMAIL LEVEL      give a reader the tier free|silver|gold (\UserManager::setGroups with the
- *                         reader's full group list)
+ *                         `access_level` (aPaywall's TV), pictures, the level groups and the
+ *                         private Gold lessons, the members-only page, the three tier readers, the
+ *                         membership manager, MCP tokens and the Inspector catalogue; idempotent
+ *                         (natural keys)
+ *   verify                privateweb flags, the readers' levels, apaywall:check, no aPaywall
+ *                         warnings, the site settings, the MCP tokens
+ *   tier EMAIL LEVEL      give a reader a level of aPaywall's `levels` (free|silver|gold here):
+ *                         \UserManager::setGroups with the reader's full group list
+ *   level EMAIL           a reader's level code (verify saves it before it changes the level)
  *   tokens                the eMCP tokens of the admin and the membership manager
  *   page-id PATH          the document id of a site path (/basics/light-and-exposure/)
  *   clear-cache           clear the CMS caches, the page cache included
  *
- * Each step that touches EVO runs in its own PHP process as www-data, like web requests. The
- * tiers themselves (prices, groups, access, ads) live in the stand package, EvoSaasDemo\Tiers.
+ * Each step that touches EVO runs in its own PHP process as www-data, like web requests. The levels
+ * and their user groups are aPaywall's `levels` setting (docker/evo/aPaywall.php); prices and the
+ * document groups each level reads live in the stand package, EvoSaasDemo\Tiers.
  */
 
 declare(strict_types=1);
@@ -29,13 +33,19 @@ const VIEWS = '/usr/local/share/evo-demo/views';
 /** Templates of cacheable pages, held in the database (see stepSite). */
 const CACHED_TEMPLATES = ['site-article'];
 
-/** Sections of the start page: alias => [title, intro, access of their articles, document group]. */
+/**
+ * Sections of the start page: alias => [title, intro, level of their articles]. Every article is a public
+ * document: below its level aPaywall shows the first paragraph and the upgrade block.
+ */
 const SECTIONS = [
-    'basics' => ['Basics', 'Light, exposure and framing, explained from the start. Free for everyone.', 'free', null],
-    'critiques' => ['Critiques', 'Real frames, looked at closely: what works, what does not, and what to try next.', 'silver', 'Member articles'],
-    'techniques' => ['Techniques', 'Step-by-step methods for sharper, cleaner and better lit pictures.', 'silver', 'Member articles'],
-    'courses' => ['Courses', 'Video courses in short lessons. The course pages are open; the lessons are included in Gold.', 'gold', null],
+    'basics' => ['Basics', 'Light, exposure and framing, explained from the start. Free for everyone.', 'free'],
+    'critiques' => ['Critiques', 'Real frames, looked at closely: what works, what does not, and what to try next.', 'silver'],
+    'techniques' => ['Techniques', 'Step-by-step methods for sharper, cleaner and better lit pictures.', 'silver'],
+    'courses' => ['Courses', 'Video courses in short lessons. The course pages are open; the lessons are included in Gold.', 'gold'],
 ];
+
+/** Document groups of earlier versions of the stand, removed on a re-seed (the articles were private until aPaywall). */
+const RETIRED_DOCUMENT_GROUPS = ['Member articles'];
 
 /** Articles by section: alias => [title, intro, paragraphs]. Short, original texts. */
 const ARTICLES = [
@@ -308,21 +318,17 @@ function paragraphs(array $texts): string
     return implode("\n", array_map(static fn (string $p) => '<p>' . htmlspecialchars($p, ENT_QUOTES | ENT_HTML5) . '</p>', $texts));
 }
 
-/** The `access_level` TV (free|silver|gold) on the article, course and lesson templates; aPaywall's teaser will read it. */
+function levels(): \Elcreator\aPaywall\Levels\Levels
+{
+    return paywall()->levels();
+}
+
+/** aPaywall's access level TV on the article, course and lesson templates, its options from the levels (as `apaywall:tv`). */
 function accessTv(): int
 {
-    $id = db()->table('site_tmplvars')->where('name', 'access_level')->value('id');
-    $row = columns('site_tmplvars', ['name' => 'access_level', 'caption' => 'Access level', 'type' => 'dropdown',
-        'description' => 'Which tier may read this page: free, silver or gold (Frame & Light).', 'elements' => 'free||silver||gold',
-        'default_text' => 'free', 'display' => '', 'display_params' => '', 'editor_type' => 0, 'category' => 0, 'locked' => 0, 'rank' => 0,
-        'createdon' => time(), 'editedon' => time()]);
-    if ($id === null) {
-        $id = db()->table('site_tmplvars')->insertGetId($row);
-    }
-    foreach (['site-article', 'site-course', 'site-lesson'] as $rank => $template) {
-        db()->table('site_tmplvar_templates')->updateOrInsert(['tmplvarid' => $id, 'templateid' => templateId($template)], ['rank' => $rank]);
-    }
-    return (int) $id;
+    $templates = array_map('templateId', ['site-article', 'site-course', 'site-lesson']);
+    return app(\Elcreator\aPaywall\Support\TvSync::class)->sync(levels(), (string) config('cms.settings.aPaywall.tv', 'access_level'),
+        'Access level', 'Readers below this level see the first paragraph and an upgrade offer instead of the text.', $templates);
 }
 
 function setAccess(int $tv, int $document, string $level): void
@@ -467,24 +473,31 @@ function stepSite(): void
     say('EVO: pages ' . implode(', ', array_keys($pages)) . '; unauthorized_page = members-only; mail to Mailpit from ' . SENDER);
 }
 
-/** Tiers as EVO groups: user groups per tier, document groups per area, web access between them, privateweb. */
+/**
+ * Levels as EVO groups: the user group of each level (aPaywall's `levels`), a private document group per
+ * course (its lessons), web access between them, privateweb. The articles stay public (teaser).
+ */
 function stepTiers(): void
 {
     $state = state()['evo'];
     $userGroups = [];
-    foreach (\EvoSaasDemo\Tiers::groups() as $name) {
+    foreach (levels()->groupNames() as $name) {
         $userGroups[$name] = (int) (db()->table('membergroup_names')->where('name', $name)->value('id')
             ?? db()->table('membergroup_names')->insertGetId(['name' => $name]));
     }
-    $documentGroups = [];
-    $members = [];
-    foreach (SECTIONS as $section => [, , , $group]) {
-        if ($group !== null) {
-            foreach (array_keys(ARTICLES[$section]) as $alias) {
-                $members[$group][] = $state['articles'][$alias];
-            }
+    // Earlier stands kept the members' articles private: they leave that group, so the core no longer answers 401
+    // there. Any other document in it stays, and so do the group and its access.
+    foreach (db()->table('documentgroup_names')->whereIn('name', RETIRED_DOCUMENT_GROUPS)->pluck('id') as $retired) {
+        $members = db()->table('document_groups')->where('document_group', $retired)->pluck('document')->all();
+        $plan = \EvoSaasDemo\RetiredGroup::plan($members, array_values($state['articles']));
+        db()->table('document_groups')->where('document_group', $retired)->whereIn('document', $plan['remove'])->delete();
+        if ($plan['drop']) {
+            db()->table('membergroup_access')->where('documentgroup', $retired)->delete();
+            db()->table('documentgroup_names')->where('id', $retired)->delete();
         }
     }
+    $documentGroups = [];
+    $members = [];
     // One group per course (lessons only; the course page stays public), so a single course can later be sold on its own.
     foreach (COURSES as [, , , $group, $lessons]) {
         foreach (array_keys($lessons) as $alias) {
@@ -500,21 +513,29 @@ function stepTiers(): void
             db()->table('document_groups')->updateOrInsert(['document_group' => $id, 'document' => $document]);
         }
     }
-    foreach (\EvoSaasDemo\Tiers::ACCESS as $userGroup => $groups) {
+    $access = \EvoSaasDemo\Tiers::accessByGroup(app(\EvoSaasDemo\Site::class)->levels());
+    foreach ($access as $userGroup => $groups) {
         foreach ($groups as $group) {
             db()->table('membergroup_access')->updateOrInsert(['membergroup' => $userGroups[$userGroup], 'documentgroup' => $documentGroups[$group]],
                 ['context' => 1]); // 1 = web
         }
     }
-    // Saved past the manager, so the core does not derive privateweb itself: recompute it as the access screen does (3.5.9+).
-    \EvolutionCMS\Support\DocumentPrivacy::refreshAll(\EvolutionCMS\Support\DocumentPrivacy::WEB);
+    // Saved past the manager, so the core does not derive privateweb itself: recompute it (3.5.9+), for the seed's own
+    // documents only, so nothing else on the site changes its privacy.
+    $seeded = array_merge(array_values($state['articles']), array_values($state['courses']), array_values($state['lessons']));
+    foreach ($seeded as $document) {
+        \EvolutionCMS\Support\DocumentPrivacy::refresh((int) $document, \EvolutionCMS\Support\DocumentPrivacy::WEB);
+    }
     evo()->clearCache('full');
     state(['tiers' => ['user_groups' => $userGroups, 'document_groups' => $documentGroups]]);
-    foreach (\EvoSaasDemo\Tiers::ACCESS as $userGroup => $groups) {
-        say("Tiers: user group \"$userGroup\" (#{$userGroups[$userGroup]}) reads " . implode(', ', array_map(static fn ($g) => "\"$g\"", $groups)));
+    foreach (levels()->all() as $level) {
+        foreach ($level->groups as $userGroup) {
+            say("Levels: $level->code = user group \"$userGroup\" (#{$userGroups[$userGroup]})"
+                . (($access[$userGroup] ?? []) === [] ? '' : ', reads ' . implode(', ', array_map(static fn ($g) => "\"$g\"", $access[$userGroup]))));
+        }
     }
-    say('Tiers: privateweb recomputed (DocumentPrivacy::refreshAll): ' . db()->table('site_content')->where('privateweb', 1)->count()
-        . ' private documents');
+    say('Tiers: privateweb recomputed (DocumentPrivacy::refresh) on ' . count($seeded) . ' seeded documents: '
+        . db()->table('site_content')->whereIn('id', $seeded)->where('privateweb', 1)->count() . ' private');
 }
 
 /** A reader or manager account: an EVO user that can sign in (verified). */
@@ -536,16 +557,20 @@ function user(array $c, string $password, ?string $username = null): int
     return (int) $id;
 }
 
-/** The new tier's group list for a user: \UserManager::setGroups replaces every group, so the other groups go back in. */
+/**
+ * Gives a user a level: \UserManager::setGroups replaces every group, so the groups that are not level groups go
+ * back in. The access revision tells aPaywall to reload the reader's session groups on their next request.
+ */
 function setTier(int $userId, string $tier): array
 {
-    $before = \EvoSaasDemo\Membership::level($userId);
-    $tierIds = db()->table('membergroup_names')->whereIn('name', \EvoSaasDemo\Tiers::groups())->pluck('id')->map(static fn ($v) => (int) $v)->all();
-    $group = \EvoSaasDemo\Tiers::groupOf($tier);
+    $before = paywall()->level($userId);
+    $levelGroupIds = db()->table('membergroup_names')->whereIn('name', levels()->groupNames())->pluck('id')->map(static fn ($v) => (int) $v)->all();
+    $group = levels()->get($tier)?->groups[0] ?? null;
     $target = $group === null ? null : (int) db()->table('membergroup_names')->where('name', $group)->value('id');
     $current = db()->table('member_groups')->where('member', $userId)->pluck('user_group')->map(static fn ($v) => (int) $v)->all();
-    \UserManager::setGroups(['id' => $userId, 'groups' => \EvoSaasDemo\Tiers::mergeGroups($current, $tierIds, $target)]);
-    return [$before, \EvoSaasDemo\Membership::level($userId)];
+    \UserManager::setGroups(['id' => $userId, 'groups' => \EvoSaasDemo\Tiers::mergeGroups($current, $levelGroupIds, $target)]);
+    app(\Elcreator\aPaywall\Access\AccessRevision::class)->bump($userId);
+    return [$before, paywall()->level($userId)];
 }
 
 /** The readers, the Membership manager role and its user. */
@@ -556,7 +581,7 @@ function stepUsers(): void
         $id = user($r, secretFile(strtoupper($key) . '_PASSWORD_FILE'));
         setTier($id, $r['tier']);
         $readers[$key] = $id;
-        say(sprintf('EVO: reader %-26s #%-3d %s', $r['email'], $id, \EvoSaasDemo\Membership::level($id)));
+        say(sprintf('EVO: reader %-26s #%-3d %s', $r['email'], $id, paywall()->level($id)));
     }
     $role = db()->table('user_roles')->where('name', MANAGER['role'])->value('id')
         ?? db()->table('user_roles')->insertGetId(['name' => MANAGER['role'],
@@ -594,13 +619,21 @@ function stepTokens(): void
 
 function stepTier(string $email, string $tier): void
 {
-    in_array($tier, ['free', 'silver', 'gold'], true) || fail('the tier is free, silver or gold');
+    levels()->has($tier) || fail('the level is one of ' . implode(', ', levels()->codes()));
     $id = (int) db()->table('user_attributes')->where('email', $email)->value('internalKey');
     $id > 0 || fail("no user with the e-mail $email");
     [$before, $after] = setTier($id, $tier);
-    say("$email: $before -> $after (groups: " . (implode(', ', \EvoSaasDemo\Membership::groupNames($id)) ?: 'none') . ')');
-    say('Ads change on the next page view. Members-only pages follow after the reader signs in again: the core reads the');
-    say('document groups into the session at sign-in only (aPaywall lifts this in a later slice).');
+    $groups = app(\Elcreator\aPaywall\Access\MembershipRepository::class)->groupNames($id);
+    say("$email: $before -> $after (groups: " . (implode(', ', $groups) ?: 'none') . ')');
+    say('The reader\'s next request counts with the new level, in the same session: aPaywall reloads the session\'s');
+    say('groups on every page (no new sign-in).');
+}
+
+function stepLevel(string $email): void
+{
+    $id = (int) db()->table('user_attributes')->where('email', $email)->value('internalKey');
+    $id > 0 || fail("no user with the e-mail $email");
+    say(paywall()->level($id));
 }
 
 function stepVerify(): void
@@ -613,21 +646,29 @@ function stepVerify(): void
     };
     $flags = db()->table('site_content')->pluck('privateweb', 'id')->map(static fn ($v) => (int) $v)->all();
     $private = array_values($state['evo']['lessons']);
-    foreach (['critiques', 'techniques'] as $section) {
-        foreach (array_keys(ARTICLES[$section]) as $alias) {
-            $private[] = $state['evo']['articles'][$alias];
+    $public = array_merge(array_values($state['evo']['articles']), array_values($state['evo']['courses']));
+    $check('privateweb = 1 on ' . count($private) . ' Gold lessons',
+        array_sum(array_map(static fn ($id) => $flags[$id] ?? 0, $private)) === count($private));
+    $check('privateweb = 0 on ' . count($public) . ' articles and course pages (the members\' articles show a teaser)',
+        array_sum(array_map(static fn ($id) => $flags[$id] ?? 0, $public)) === 0);
+    $levels = [];
+    foreach (ARTICLES as $section => $articles) {
+        foreach (array_keys($articles) as $alias) {
+            $levels[SECTIONS[$section][2]][] = paywall()->requiredLevel($state['evo']['articles'][$alias]);
         }
     }
-    $public = array_merge(array_map(static fn ($a) => $state['evo']['articles'][$a], array_keys(ARTICLES['basics'])), array_values($state['evo']['courses']));
-    $check('privateweb = 1 on ' . count($private) . ' member articles and lessons',
-        array_sum(array_map(static fn ($id) => $flags[$id] ?? 0, $private)) === count($private));
-    $check('privateweb = 0 on ' . count($public) . ' Basics articles and course pages',
-        array_sum(array_map(static fn ($id) => $flags[$id] ?? 0, $public)) === 0);
+    $levels['gold'] = array_map(static fn ($id) => paywall()->requiredLevel($id), array_values($state['evo']['lessons']));
+    foreach ($levels as $need => $found) {
+        $check(count($found) . " pages need $need (aPaywall)", array_unique($found) === [$need]);
+    }
     $check('unauthorized_page is Members only', (int) evo()->getConfig('unauthorized_page') === $state['evo']['pages']['members-only']);
     foreach (READERS as $key => $r) {
-        $level = \EvoSaasDemo\Membership::level($state['evo']['readers'][$key]);
+        $level = paywall()->level($state['evo']['readers'][$key]);
         $check("{$r['email']} is $level (seeded {$r['tier']})", $level === $r['tier']);
     }
+    // aPaywall's snippets print nothing on a failure and log it: no warning may be there.
+    $warnings = db()->table('event_log')->where('source', 'aPaywall')->count();
+    $check("no aPaywall warning in the event log ($warnings)", $warnings === 0);
     foreach (['admin', 'manager'] as $who) {
         $check("eMCP token of $who is valid", db()->table('emcp_tokens')->where('id', $state['mcp'][$who]['id'] ?? 0)->whereNull('revoked_at')->exists());
     }
@@ -669,6 +710,7 @@ if ($action === 'step') {
         'users' => stepUsers(),
         'tokens' => stepTokens(),
         'tier' => stepTier($args[0], $args[1]),
+        'level' => stepLevel($args[0]),
         'verify' => stepVerify(),
         'page-id' => stepPageId($args[0]),
         'clear-cache' => evo()->clearCache('full'),
@@ -695,11 +737,18 @@ switch ($action) {
         exit(0);
 
     case 'verify':
+        // The levels against the EVO groups, as a site owner would check them.
+        passthru('cd /var/www/html/core && su -s /bin/sh www-data -c ' . escapeshellarg('php artisan apaywall:check'), $code);
+        $code === 0 || fail('apaywall:check');
         step('verify');
         exit(0);
 
     case 'tier':
         step('tier', $argv[2] ?? fail('usage: tier EMAIL free|silver|gold'), $argv[3] ?? fail('usage: tier EMAIL free|silver|gold'));
+        exit(0);
+
+    case 'level':
+        step('level', $argv[2] ?? fail('usage: level EMAIL'));
         exit(0);
 
     case 'page-id':
@@ -717,4 +766,4 @@ switch ($action) {
         exit(0);
 }
 
-fail('usage: seed.php seed|verify|tier|tokens|page-id|clear-cache');
+fail('usage: seed.php seed|verify|tier|level|tokens|page-id|clear-cache');

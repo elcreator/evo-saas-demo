@@ -25,6 +25,7 @@ x-evo: &evo
       alattex: ${ALATTEX_SRC:-docker/evo/no-package}
       asocialauth: ${ASOCIALAUTH_SRC:-docker/evo/no-package}
       emcp: ${EMCP_SRC:-docker/evo/no-package}
+      apaywall: ${APAYWALL_SRC:-docker/evo/no-package}
   environment: &evo-env
     EVO_DB_HOST: evo-db
     EVO_DB_NAME: evo

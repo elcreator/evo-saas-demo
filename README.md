@@ -42,48 +42,56 @@ and where the stand shows it.
 
 - **Site:** Evolution CMS 3.5 (user and document groups, `privateweb`, the page cache), aLatteX
   (Latte templates), aSocialAuth (sign-in and Free sign-up).
+- **Paywall:** aPaywall (levels on the EVO groups, the teaser, the upsell page, house ads, cache-safe output, a
+  level change without a new sign-in).
 - **AI:** eMCP (MCP endpoint), with the official MCP Inspector as the client.
 
 ## About
 
 A runnable demo of a membership site on Evolution CMS: **Frame & Light**, a photography school with
-free articles, members-only critiques and techniques, and Gold video courses. Tiers are plain EVO
-user groups and document groups; ads show only to visitors and Free readers. Everything runs
-locally in Docker, with no hosted service in between.
+free articles, members-only critiques and techniques, and Gold video courses. Tiers are aPaywall
+levels on plain EVO user groups; members' articles show a teaser below Silver, Gold lessons are
+private documents, and ads show only to visitors and Free readers. Everything runs locally in
+Docker, with no hosted service in between.
 
-This is the first slice of the stand. It uses only what the packages can do today: there is no
-payment yet, a tier is given by the membership manager (or `bin/demo.sh tier`). Subscriptions,
-one-off purchases and downloads come with later slices.
+There is no payment yet: a tier is given by the membership manager (or `bin/demo.sh tier`), and the
+reader's next page view sees it, without signing in again. Subscriptions, one-off purchases and
+downloads come with later slices.
 
 ## Tiers
 
-Prices in EUR, VAT 20 % included; a year costs ten months. They live in one place,
-`docker/evo/demo-package/src/Tiers.php`, which the pricing page, the ads and the seed read.
+Prices in EUR, VAT 20 % included; a year costs ten months. The levels themselves are configuration,
+not code: aPaywall's `levels` in [docker/evo/aPaywall.php](docker/evo/aPaywall.php) (codes, labels,
+ranks and EVO user groups; Free, Silver and Gold are only this stand's data). Prices, benefits and the
+document groups each level opens are in `docker/evo/demo-package/src/Tiers.php`.
 
 | | Free | Silver | Gold |
 |---|---|---|---|
 | A month | 0 | 6.90 | 14.90 |
 | A year | 0 | 69.00 | 149.00 |
 | Basics (free articles) | yes | yes | yes |
-| Critiques and Techniques | locked (401, upsell page) | yes | yes |
+| Critiques and Techniques | the first paragraph and "Upgrade to Silver" | yes | yes |
 | Course pages (description, syllabus) | yes | yes | yes |
-| Course lessons | locked | locked | yes |
+| Course lessons | locked (401, upsell page) | locked (401, upsell page) | yes |
 | House ads (3 slots: top, inside the article, sidebar) | shown | none | none |
 
-Any paid tier removes every ad (`Tiers::ADS_HIDDEN_FROM`). The buttons on the pricing page say
-"Coming soon".
+Any paid tier removes every ad (`ads.hide_from = silver` in `docker/evo/aPaywall.php`). The buttons
+on the pricing page say "Coming soon".
 
 How a tier is built from what the core has:
 
-| EVO user group | reads the EVO document groups (web) |
-|---|---|
-| `Silver members` | `Member articles` (Critiques and Techniques) |
-| `Gold members` | `Member articles`, `Course: Night photography`, `Course: Portraits` (the lessons; course pages stay public) |
+| Level | EVO user group | reads the EVO document groups (web) |
+|---|---|---|
+| Free | none: visitors and readers without a level group | none |
+| Silver | `Silver members` | none: the articles are public, aPaywall shows the teaser |
+| Gold | `Gold members` | `Course: Night photography`, `Course: Portraits` (the lessons; course pages stay public) |
 
-A reader with neither group is Free. The core marks every document of those document groups
-`privateweb`; a reader without access gets **401** and the `unauthorized_page`, here the
-**Members only** page with links to the tiers and to sign in. Every article, course and lesson has
-the TV `access_level` (`free`, `silver`, `gold`).
+Every article, course and lesson has aPaywall's TV `access_level` (`free`, `silver`, `gold`). An
+article template prints its text only through `[!aPaywallContent!]`: below the article's level the
+reader gets the first paragraph and the upgrade block, and the rest of the text is not in the HTML.
+The core marks the lessons `privateweb`; a reader without access gets **401** and the
+`unauthorized_page`, here the **Members only** page, where `[!aPaywallUpsell!]` names the lesson,
+the level it needs and, for a visitor, a sign-in link back to it.
 
 ## Packages and what they do here
 
@@ -91,9 +99,10 @@ the TV `access_level` (`free`, `silver`, `gold`).
 |---|---|
 | [Evolution CMS](https://github.com/evolution-cms/evolution) 3.5 on PHP 8.4, MariaDB | the site and its manager; user and document groups as tiers, `privateweb`, 401 and `unauthorized_page`, the page cache |
 | aLatteX | every template is Latte (`docker/site/views/`); `{evoUncachedSnippet()}` for everything that depends on the reader |
+| [aPaywall](https://github.com/elcreator/aPaywall) | levels Free < Silver < Gold on the EVO user groups, the article teaser (`aPaywallContent`), the upsell page (`aPaywallUpsell`), the house ads (`aPaywallAds`), `Cache-Control: private` and the level in the page cache key, the session's groups refreshed on every request |
 | aSocialAuth | sign-in with e-mail and password, Free sign-up, password reset; the Google button sends the browser to Google with a placeholder client id, where Google refuses the unknown client |
 | eMCP | MCP endpoint `/mcp/content` for AI agents, with its `evo.*` content tools |
-| `evo-saas-demo/stand` (`docker/evo/demo-package`) | the stand's own glue: tier settings, the reader's tier, house ads, the sign-up confirmation mail, helpers for the templates |
+| `evo-saas-demo/stand` (`docker/evo/demo-package`) | the stand's own glue: prices and benefits per level, the document groups each level opens, the sign-up confirmation mail, helpers for the templates |
 
 ## Services and ports
 
@@ -156,7 +165,8 @@ mcp:write`) and `manager` (`mcp:read mcp:call`). The Inspector's catalogue holds
 | Account: tier and what it opens | <http://localhost:8631/account/> |
 
 Listings show every article with its tier badge, the locked ones included: title and intro only,
-never the text, and the same for every reader.
+never the text, and the same for every reader. The account page shows the reader's level and what it
+opens.
 
 ## What the seed creates
 
@@ -167,8 +177,8 @@ never the text, and the same for every reader.
 | Templates | `site-home`, `site-section`, `site-article`, `site-course`, `site-lesson`, `site-pricing`, `site-login`, `site-account`, `site-members-only`, `site-page` (Latte; layout `site-base.latte`) |
 | Content | Basics: 4 free articles (cacheable); Critiques and Techniques: 3 articles each (Silver); Courses: Night photography and Portraits, 3 lessons each (Gold) |
 | Pictures | cover pictures drawn by the seed with PHP GD, SVG house ads and posters; no third-party images |
-| TV | `access_level` (`free`, `silver`, `gold`) on articles, courses and lessons |
-| Groups | user groups `Silver members`, `Gold members`; document groups `Member articles`, `Course: Night photography`, `Course: Portraits`; web access as in [Tiers](#tiers); `privateweb` recomputed |
+| TV | aPaywall's `access_level` (options from the levels: `free`, `silver`, `gold`) on articles, courses and lessons |
+| Groups | user groups `Silver members`, `Gold members` (from the levels); document groups `Course: Night photography`, `Course: Portraits`; web access as in [Tiers](#tiers); `privateweb` recomputed |
 | Settings | site name Frame & Light, friendly URLs, chunk processor aLatteX, page cache on, `unauthorized_page` = Members only, mail to Mailpit from `hello@framelight.example.test` |
 | Users | `admin`, `manager` (Membership manager), Jana (Free), Silvia (Silver), Gustav (Gold) |
 | MCP | eMCP tokens for `admin` and `manager`, and the Inspector catalogue |
@@ -180,16 +190,21 @@ never the text, and the same for every reader.
 | 1 | [Free sign-up](docs/scenarios/01-free-signup.md) |
 | 2 | [Ads for Free readers only, and the page cache](docs/scenarios/02-ads-for-free-only.md) |
 | 3 | [A Gold course under lock, and a tier change](docs/scenarios/03-gold-course-locked.md) |
+| 4 | [An article: the teaser, then the full text](docs/scenarios/04-article-teaser.md) |
 
 What `bin/demo.sh verify` checks, and what to check by hand:
 
-- a visitor gets a free article with 3 ad slots (`data-ad-slot`), and **401** with the Members only
-  page on a Critiques article and on a lesson;
-- Jana (Free) sees the ads and gets 401 on Critiques; Silvia (Silver) gets **no ad markup** in the
-  HTML, Critiques 200, the lesson 401; Gustav (Gold) gets no ads and the lesson 200;
-- the free article comes from the core's page cache, and visitor -> Gold -> visitor gives 3/0/3 ad
-  slots with the same article text; after a cache clear Gold first, then a visitor: 3 slots and no
-  trace of Gustav;
+- a visitor gets a free article with 3 ad slots (`data-ad-slot`), the first paragraph of a
+  Critiques article with "Upgrade to Silver" and a sign-in link (the rest of the text is not in the
+  HTML), and **401** with the Members only page and "Upgrade to Gold" on a lesson;
+- Jana (Free) sees the ads, the teaser and the 401; Silvia (Silver) gets **no ad markup** in the
+  HTML, the full Critiques article, the lesson 401; Gustav (Gold) gets no ads and the lesson;
+- `bin/demo.sh tier` moves Jana to Silver, Gold and back to Free while she stays signed in: the same
+  session gets the full article, then the lesson, then the teaser again, each on the next request;
+- the free article comes from the core's page cache; visitor -> Gold -> visitor gives 3/0/3 ad
+  slots, the two visitor responses are identical, and the Gold response differs only by the ad slots
+  and the header's account links; the article answers `Cache-Control: private` and `Vary: Cookie`;
+  after a cache clear Gold first, then a visitor: 3 slots and no trace of Gustav;
 - no page links or loads anything from another host (the Google button is the site's own
   `/asocialauth/google`);
 - the MCP Inspector lists the `evo.*` tools for both tokens; `/mcp/content` without a token is 401.
@@ -208,15 +223,6 @@ What `bin/demo.sh verify` checks, and what to check by hand:
 
 These work around gaps outside the stand; each is marked in the code:
 
-- **Ads and the reader's tier come from a stand helper.** `Membership` and `AdSlot` in
-  `docker/evo/demo-package` read the reader's groups from the database on every request and print
-  the house ads through the uncached snippet `saasAdSlot`. They are temporary, until the aPaywall
-  package takes them over. The core's `isMemberOfWebGroup()` is not used: it looks fresh only
-  because of a session key mismatch in the core, and with a manager session open it answers with
-  the manager's groups.
-- **A tier change needs a new sign-in for members-only pages.** The core reads the document groups
-  into the session at sign-in only, so after `bin/demo.sh tier` (or a group change in the manager)
-  the ads change on the next page view, but locked pages open after the reader signs in again.
 - **The sign-up confirmation mail.** aSocialAuth creates password accounts unverified and leaves
   the confirmation mail to the site; the core refuses to sign in an unverified user. The stand
   sends the mail on `OnUserFormSave` with the core's own verification key, and `/saas/confirm`
