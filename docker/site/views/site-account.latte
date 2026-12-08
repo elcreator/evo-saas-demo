@@ -1,0 +1,21 @@
+{layout 'site-base.latte'}
+{block bodyClass}page page--account{/block}
+{block topAd}{/block}
+{block content}
+{var $site = app('EvoSaasDemo\Site')}
+{var $reader = $site->reader()}
+<header class="pagehead"><h1>{$pagetitle}</h1></header>
+{if !$reader}
+    <p>Please <a href="/login/">sign in</a> or <a href="/register/">join free</a>.</p>
+{else}
+    <p class="lead">Signed in as {$reader['name'] ?: $reader['email']} ({$reader['email']}). <a href="/saas/logout">Sign out</a></p>
+    <p>Your tier: <span class="tier tier--{$reader['level']}">{$reader['level']|capitalize}</span></p>
+    <ul class="list">
+        <li>Basics: free articles</li>
+        <li>Critiques and Techniques: {if $reader['level'] === 'free'}&#128274; Silver and Gold{else}open{/if}</li>
+        <li>Video course lessons: {if $reader['level'] === 'gold'}open{else}&#128274; Gold{/if}</li>
+        <li>Ads: {if $reader['level'] === 'free'}shown{else}none{/if}</li>
+    </ul>
+    <p class="note">Tiers have no payment on this stand yet. After a tier change the ads change at once; members-only pages open after the next sign-in.</p>
+{/if}
+{/block}

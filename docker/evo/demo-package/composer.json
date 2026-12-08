@@ -1,0 +1,22 @@
+{
+    "name": "evo-saas-demo/stand",
+    "description": "Glue of the evo-saas-demo stand only: the tier settings, the reader's tier from EVO groups, house ads for visitors and Free readers, and helpers for the Latte templates. A temporary stand helper until aPaywall exists; not a product, do not install it on a real site.",
+    "type": "library",
+    "license": "GPL-3.0-or-later",
+    "version": "1.0.0",
+    "require": {
+        "php": "^8.3"
+    },
+    "autoload": {
+        "psr-4": {
+            "EvoSaasDemo\\": "src/"
+        }
+    },
+    "extra": {
+        "laravel": {
+            "providers": [
+                "EvoSaasDemo\\StandServiceProvider"
+            ]
+        }
+    }
+}

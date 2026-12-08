@@ -1,0 +1,26 @@
+{layout 'site-base.latte'}
+{block bodyClass}page page--course{/block}
+{block content}
+{var $site = app('EvoSaasDemo\Site')}
+{* The course page is public: description, syllabus and the lock. Its lessons are private (Gold). *}
+<div class="layout">
+    <article class="article">
+        <p class="crumbs"><a href="/">Home</a> / <a href="/courses/">Courses</a></p>
+        <h1>{$pagetitle}</h1>
+        <p class="meta"><span class="badge badge--gold">&#128274; Included in Gold</span></p>
+        {if $introtext}<p class="lead">{$introtext}</p>{/if}
+        <img class="article__cover" src="/assets/site/covers/{$alias}.jpg" alt="" width="1200" height="750">
+        <div class="prose">{$content|noescape}</div>
+        <h2>Syllabus</h2>
+        <ol class="syllabus">
+            {foreach $site->children((int) $id, ['site-lesson']) as $lesson}
+                <li><a href="{$lesson['url']}">{$lesson['title']}</a> <span class="badge badge--gold">&#128274; Gold</span><br><small>{$lesson['intro']}</small></li>
+            {/foreach}
+        </ol>
+        <p class="callout">Every lesson of this course is included in <a href="/pricing/">Gold</a>. Buying this course on its own comes in a later slice of the stand.</p>
+    </article>
+    <aside class="sidebar">
+        {evoUncachedSnippet('saasAdSlot', ['slot' => 'sidebar'])}
+    </aside>
+</div>
+{/block}

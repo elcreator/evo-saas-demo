@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 300" width="300" height="300">
+  <rect width="300" height="300" rx="10" fill="#f4e3b5"/>
+  <circle cx="150" cy="115" r="58" fill="#c47a1c"/><circle cx="150" cy="100" r="22" fill="#f7f5f0"/><path d="M110 160 Q150 120 190 160z" fill="#f7f5f0"/>
+  <text x="150" y="215" text-anchor="middle" font-family="Georgia, serif" font-size="24" fill="#1f2328">Video courses</text>
+  <text x="150" y="242" text-anchor="middle" font-family="system-ui, sans-serif" font-size="15" fill="#5d6670">Night photography · Portraits</text>
+  <text x="150" y="270" text-anchor="middle" font-family="system-ui, sans-serif" font-size="15" fill="#8f5510">Every lesson in Gold</text>
+</svg>

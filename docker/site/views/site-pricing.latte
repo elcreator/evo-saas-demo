@@ -1,0 +1,28 @@
+{layout 'site-base.latte'}
+{block bodyClass}page page--pricing{/block}
+{block topAd}{/block}
+{block content}
+{var $site = app('EvoSaasDemo\Site')}
+<header class="pagehead">
+    <h1>{$pagetitle}</h1>
+    <p class="lead">Read for free, or pick a tier. Any paid tier removes every ad. Prices in {$site->currency()}, VAT {$site->vatRate()} % included; a year costs ten months.</p>
+</header>
+<div class="plans">
+    {foreach $site->plans() as $plan}
+        <section class="plan plan--{$plan['key']}">
+            <h2>{$plan['name']}</h2>
+            <p class="plan__price"><strong>{$plan['monthly']} {$site->currency()}</strong> a month</p>
+            <p class="plan__year">{if $plan['key'] === 'free'}forever{else}or {$plan['yearly']} {$site->currency()} a year{/if}</p>
+            <ul class="plan__benefits">
+                {foreach $plan['benefits'] as $benefit}<li>{$benefit}</li>{/foreach}
+            </ul>
+            {if $plan['key'] === 'free'}
+                <a class="button button--ghost" href="/register/">Join free</a>
+            {else}
+                <button class="button" type="button" disabled>Coming soon</button>
+            {/if}
+        </section>
+    {/foreach}
+</div>
+<p class="note">There is no payment on this stand yet: the membership manager gives a tier in the EVO manager, or <code>bin/demo.sh tier &lt;email&gt; silver</code>.</p>
+{/block}

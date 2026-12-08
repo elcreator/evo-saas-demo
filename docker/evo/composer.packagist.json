@@ -1,0 +1,21 @@
+{
+    "name": "evolutioncms/custom",
+    "description": "evo-saas-demo, PACKAGES=packagist: every package comes from Packagist; pin the versions you want to show here. The stand's own glue (demo-stand) stays a path package.",
+    "minimum-stability": "dev",
+    "prefer-stable": true,
+    "repositories": [
+        {
+            "type": "path",
+            "url": "../../../../../packages/demo-stand",
+            "options": {
+                "symlink": false
+            }
+        }
+    ],
+    "require": {
+        "elcreator/alattex": "*",
+        "elcreator/asocialauth": "*",
+        "evolution-cms/emcp": "*",
+        "evo-saas-demo/stand": "*@dev"
+    }
+}

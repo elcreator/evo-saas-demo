@@ -1,0 +1,181 @@
+# evo-saas-demo: Frame & Light, a photography school with free and members-only articles and Gold
+# video courses, on Evolution CMS 3.5 with aLatteX, aSocialAuth and eMCP. Tiers are EVO user and
+# document groups; ads show only to visitors and Free readers. No payments in this slice.
+#
+#   bin/demo.sh up        secrets, build, start, seed, verify (see README)
+#
+# Use bin/demo.sh rather than `docker compose` directly: it generates the per-stand secrets
+# into secrets/ (gitignored; secrets/projects/<project>/ for a second stand, via DEMO_SECRETS_DIR),
+# picks the package sources from .env (PACKAGES=github by default: docker/evo/sources.lock) and
+# hands an optional GitHub token to the build as the secret github_token.
+# Image names follow the compose project (DEMO_IMAGE_PREFIX), so a second stand never retags
+# the images of the first.
+name: evo-saas-demo
+
+x-evo: &evo
+  image: ${DEMO_IMAGE_PREFIX:-evo-saas-demo}-evo:${DEMO_IMAGE_TAG:-dev}
+  build:
+    context: .
+    dockerfile: docker/evo/Dockerfile
+    args:
+      PACKAGES: ${PACKAGES:-github}
+    secrets: [github_token]
+    additional_contexts:
+      evo: ${EVO_SRC:-docker/evo/no-package}
+      alattex: ${ALATTEX_SRC:-docker/evo/no-package}
+      asocialauth: ${ASOCIALAUTH_SRC:-docker/evo/no-package}
+      emcp: ${EMCP_SRC:-docker/evo/no-package}
+  environment: &evo-env
+    EVO_DB_HOST: evo-db
+    EVO_DB_NAME: evo
+    EVO_DB_USER: evo
+    EVO_DB_PASSWORD_FILE: /run/secrets/evo_db_password
+    EVO_ADMIN_PASSWORD_FILE: /run/secrets/evo_admin_password
+    EVO_PUBLIC_URL: http://localhost:${DEMO_SITE_PORT:-8631}
+    # The site's links (mails from the worker included) carry the published host and port.
+    EVO_SITE_HOSTNAMES: localhost:${DEMO_SITE_PORT:-8631}
+    SITE_PORT: ${DEMO_SITE_PORT:-8631}
+  volumes:
+    - evo-custom:/var/www/html/core/custom
+    - evo-assets:/var/www/html/assets
+    - evo-storage:/var/www/html/core/storage
+  secrets: [evo_db_password, evo_admin_password]
+
+x-mariadb: &mariadb
+  image: mariadb:10.11
+  command: ["--character-set-server=utf8mb4", "--collation-server=utf8mb4_unicode_520_ci"]
+  healthcheck:
+    test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+    interval: 3s
+    retries: 40
+
+services:
+  # ---- Mail catcher: every mail of the site (password resets) lands here (:8635).
+  mailpit:
+    image: axllent/mailpit:v1.27
+    environment:
+      MP_DATABASE: /data/mailpit.db
+    ports:
+      - "127.0.0.1:${DEMO_MAILPIT_PORT:-8635}:8025"
+    volumes:
+      - mailpit-data:/data
+
+  # ---- The EVO site
+  evo-db:
+    <<: *mariadb
+    environment:
+      MARIADB_DATABASE: evo
+      MARIADB_USER: evo
+      MARIADB_PASSWORD_FILE: /run/secrets/evo_db_password
+      MARIADB_ROOT_PASSWORD_FILE: /run/secrets/evo_db_root_password
+    secrets: [evo_db_password, evo_db_root_password]
+    volumes:
+      - evo-dbdata:/var/lib/mysql
+
+  evo:
+    <<: *evo
+    depends_on:
+      evo-db:
+        condition: service_healthy
+    environment:
+      <<: *evo-env
+      TERM_PASSWORD_FILE: /run/secrets/term_password
+    secrets: [evo_db_password, evo_admin_password, term_password]
+    ports:
+      - "127.0.0.1:${DEMO_SITE_PORT:-8631}:${DEMO_SITE_PORT:-8631}"
+      # The MCP Inspector runs in this container's network namespace; its ports are published here.
+      - "127.0.0.1:${DEMO_INSPECTOR_PORT:-8636}:${DEMO_INSPECTOR_PORT:-8636}"
+      - "127.0.0.1:${DEMO_INSPECTOR_SANDBOX_PORT:-8637}:${DEMO_INSPECTOR_SANDBOX_PORT:-8637}"
+    healthcheck:
+      test: ["CMD-SHELL", "test -f /var/www/html/core/custom/.demo-ready && curl -fsS -o /dev/null http://127.0.0.1/manager/"]
+      interval: 5s
+      retries: 120
+      start_period: 30s
+
+  # The CMS task queue and scheduler (aFina's deliveries join it with the paid slices).
+  evo-worker:
+    <<: *evo
+    environment:
+      <<: *evo-env
+      EVO_ROLE: worker
+    command: ["/usr/local/bin/evo-worker.sh"]
+    depends_on:
+      evo:
+        condition: service_started
+
+  # Content, tiers, users, MCP tokens; also runs the scenario commands (bin/demo.sh tier ...).
+  evo-seed:
+    <<: *evo
+    environment:
+      <<: *evo-env
+      EVO_ROLE: seed
+      EVO_WEB_HOST: evo
+      MAILPIT_URL: http://mailpit:8025
+      MANAGER_PASSWORD_FILE: /run/secrets/manager_password
+      JANA_PASSWORD_FILE: /run/secrets/jana_password
+      SILVIA_PASSWORD_FILE: /run/secrets/silvia_password
+      GUSTAV_PASSWORD_FILE: /run/secrets/gustav_password
+    secrets: [evo_db_password, evo_admin_password, manager_password, jana_password, silvia_password, gustav_password, inspector_token]
+    volumes:
+      - evo-custom:/var/www/html/core/custom
+      - evo-assets:/var/www/html/assets
+      - evo-storage:/var/www/html/core/storage
+      - inspector-home:/inspector-home
+      - ./docker/seed/seed.php:/demo/seed.php:ro
+    command: ["php", "/demo/seed.php", "seed"]
+    depends_on:
+      evo:
+        condition: service_healthy
+    restart: "no"
+    profiles: [tools]
+
+  # ---- MCP Inspector (official web UI) as the AI client of eMCP (:8636). It shares the evo
+  # container's network namespace, so the server URL is the site's own http://localhost:8631.
+  inspector:
+    image: ${DEMO_IMAGE_PREFIX:-evo-saas-demo}-inspector:${DEMO_IMAGE_TAG:-dev}
+    build:
+      context: docker/inspector
+    network_mode: "service:evo"
+    environment:
+      CLIENT_PORT: ${DEMO_INSPECTOR_PORT:-8636}
+      SERVER_PORT: ${DEMO_INSPECTOR_SANDBOX_PORT:-8637}
+    secrets: [inspector_token]
+    volumes:
+      - inspector-home:/home/node/.mcp-inspector
+    depends_on:
+      evo:
+        condition: service_healthy
+    restart: unless-stopped
+
+secrets:
+  # Build only: an optional GitHub token for the package downloads (bin/demo.sh: GITHUB_TOKEN or gh).
+  github_token:
+    environment: GITHUB_TOKEN
+  evo_db_password:
+    file: ${DEMO_SECRETS_DIR:-./secrets}/evo_db_password
+  evo_db_root_password:
+    file: ${DEMO_SECRETS_DIR:-./secrets}/evo_db_root_password
+  evo_admin_password:
+    file: ${DEMO_SECRETS_DIR:-./secrets}/evo_admin_password
+  manager_password:
+    file: ${DEMO_SECRETS_DIR:-./secrets}/manager_password
+  jana_password:
+    file: ${DEMO_SECRETS_DIR:-./secrets}/jana_password
+  silvia_password:
+    file: ${DEMO_SECRETS_DIR:-./secrets}/silvia_password
+  gustav_password:
+    file: ${DEMO_SECRETS_DIR:-./secrets}/gustav_password
+  term_password:
+    file: ${DEMO_SECRETS_DIR:-./secrets}/term_password
+  inspector_token:
+    file: ${DEMO_SECRETS_DIR:-./secrets}/inspector_token
+
+volumes:
+  evo-dbdata:
+  evo-custom:
+  evo-assets:
+  # Caches, sessions, compiled templates and the task queue: shared by web, worker and seed, so a
+  # cache clear in one (the seed's) is seen by all.
+  evo-storage:
+  inspector-home:
+  mailpit-data:

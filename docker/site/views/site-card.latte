@@ -1,0 +1,9 @@
+{* One article, course or lesson in a listing: title, intro and its tier, never the text. *}
+<article class="card">
+    <a class="card__media" href="{$item['url']}"><img src="{$item['cover']}" alt="" width="640" height="400" loading="lazy"></a>
+    <div class="card__body">
+        <span class="badge badge--{$item['access']}">{if $item['access'] !== 'free'}&#128274; {/if}{$site->accessLabel($item['access'])}</span>
+        <h3 class="card__title"><a href="{$item['url']}">{$item['title']}</a></h3>
+        <p class="card__intro">{$item['intro']}</p>
+    </div>
+</article>

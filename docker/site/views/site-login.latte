@@ -1,0 +1,21 @@
+{layout 'site-base.latte'}
+{block bodyClass}page page--login{/block}
+{block topAd}{/block}
+{block content}
+{var $site = app('EvoSaasDemo\Site')}
+{var $form = $alias === 'register' ? 'register' : ($alias === 'reset-password' ? 'reset' : 'login')}
+<header class="pagehead"><h1>{$pagetitle}</h1>
+    {if $form === 'register'}<p class="lead">A Free account reads the Basics and sees the course pages, with house ads. Silver and Gold remove them. We mail you a link to confirm your address first.</p>{/if}
+    {if $site->confirmed() === true}<p class="notice">Your e-mail address is confirmed. Sign in below.</p>{/if}
+    {if $site->confirmed() === false}<p class="notice">This confirmation link is not valid (any more).</p>{/if}
+</header>
+<div class="login">
+    {* aSocialAuth: e-mail and password, Free sign-up and password reset, plus the Google button (Google refuses the placeholder client id on this stand). *}
+    {if $form === 'reset'}
+        {evoUncachedSnippet('aSocialAuthCredentials', ['form' => 'reset'])}
+    {else}
+        {* Without &form the widget follows its own links (?form=recover, ?form=register). *}
+        {evoUncachedSnippet('aSocialAuthLogin', $form === 'register' ? ['return' => $site->returnPath(), 'form' => 'register'] : ['return' => $site->returnPath()])}
+    {/if}
+</div>
+{/block}

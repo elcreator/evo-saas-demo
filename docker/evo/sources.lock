@@ -1,0 +1,11 @@
+# Package sources of PACKAGES=github, pinned. `bin/demo.sh pin` moves every row to the current head of
+# its ref (ref `release`: the newest stable release on Packagist) and picks the source:
+#   packagist  a release has the same code as the ref (only docs, tests or CI differ): Composer installs
+#              `version` from Packagist; `commit` is that release's commit
+#   github     the image build downloads `commit` from GitHub and installs it as a path package;
+#              `version` (or -) is the version Composer gives it
+name         source     repo                     ref      commit                                    package                version
+evolution    github     evolution-cms/evolution  3.5.x    d38e28a90da25778531f080e2c61ee5a8a269bbe  -                      -
+aLatteX      packagist  elcreator/aLatteX        main     ce4be23aa08960174c86dede0a28108789662e53  elcreator/alattex      0.5.1
+aSocialAuth  github     elcreator/aSocialAuth    main     b0a84bee68451c576879a5aa9d998ac801bee32c  elcreator/asocialauth  0.3.x-dev
+eMCP         packagist  evolution-cms/evo-mcp    main     3d0901996dd7e6057929b7758630d6356f8cf833  evolution-cms/emcp     0.4.0

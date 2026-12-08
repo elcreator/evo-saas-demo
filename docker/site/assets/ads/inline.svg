@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 180" width="720" height="180">
+  <rect width="720" height="180" rx="10" fill="#101820"/>
+  <g fill="#f3efe6"><circle cx="60" cy="40" r="2"/><circle cx="150" cy="25" r="1.5"/><circle cx="240" cy="55" r="2"/><circle cx="620" cy="30" r="2"/></g>
+  <path d="M0 150 L120 110 L200 135 L300 95 L420 140 L540 105 L720 140 V180 H0z" fill="#22303f"/>
+  <text x="300" y="70" font-family="Georgia, serif" font-size="28" fill="#fff">Night photography</text>
+  <text x="300" y="102" font-family="system-ui, sans-serif" font-size="17" fill="#e8c27a">A video course, included in Gold</text>
+  <circle cx="160" cy="80" r="34" fill="#ffe7b0"/>
+</svg>

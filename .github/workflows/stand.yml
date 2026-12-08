@@ -1,0 +1,75 @@
+# The stand from an empty clone, the way a newcomer runs it: bin/demo.sh up (PACKAGES=github), then
+# verify. Plus a fast job for the script, the compose file, the docs' links and the stand's unit
+# tests. Every package of this slice is public: no token is needed.
+name: stand
+
+on:
+  push:
+  pull_request:
+  schedule:
+    - cron: "37 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: stand-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    name: script, compose, links, unit tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: shellcheck bin/demo.sh
+        run: shellcheck bin/demo.sh bin/tests/*.sh
+      - name: secrets are per compose project
+        run: bin/tests/demo-secrets-test.sh
+      - name: docker compose config
+        run: |
+          cp .env.example .env
+          docker compose -f compose.yaml config --quiet
+          docker compose -f compose.yaml --profile tools config --quiet
+      - name: README and docs link to files that exist
+        run: .github/scripts/check-links.sh README.md docs
+      - name: sources.lock is well-formed
+        run: |
+          awk '!/^#/ && NF && $1 != "name" {
+                 if (NF != 7 || ($2 != "github" && $2 != "packagist") || $5 !~ /^[0-9a-f]{40}$/) { print "bad row: " $0; bad = 1 }
+               } END { exit bad }' docker/evo/sources.lock
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: "8.4"
+          tools: phpunit:11
+      - name: stand package unit tests
+        run: phpunit -c docker/evo/demo-package/phpunit.xml
+
+  stand:
+    name: bin/demo.sh up, verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: bin/demo.sh up
+        run: |
+          start=$(date +%s)
+          bin/demo.sh up
+          echo "Stand up in $(( ($(date +%s) - start) / 60 )) min" >> "$GITHUB_STEP_SUMMARY"
+      - name: bin/demo.sh verify
+        run: bin/demo.sh verify
+      - name: Collect logs
+        if: failure()
+        run: |
+          mkdir -p stand-logs
+          bin/demo.sh compose ps -a > stand-logs/ps.txt 2>&1 || true
+          bin/demo.sh compose logs --no-color --timestamps > stand-logs/compose.log 2>&1 || true
+          bin/demo.sh verify > stand-logs/verify.log 2>&1 || true
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: stand-logs
+          path: stand-logs/
+          retention-days: 7

@@ -1,0 +1,18 @@
+{
+    "name": "evolutioncms/custom",
+    "description": "evo-saas-demo, PACKAGES=github: sources.php adds the packages of sources.lock (GitHub rows as path packages, Packagist rows by exact version); the stand's own glue (demo-stand) stays as it is",
+    "minimum-stability": "dev",
+    "prefer-stable": true,
+    "repositories": [
+        {
+            "type": "path",
+            "url": "../../../../../packages/demo-stand",
+            "options": {
+                "symlink": false
+            }
+        }
+    ],
+    "require": {
+        "evo-saas-demo/stand": "*@dev"
+    }
+}
