@@ -9,3 +9,4 @@ evolution    github     evolution-cms/evolution  3.5.x    d38e28a90da25778531f08
 aLatteX      packagist  elcreator/aLatteX        main     ce4be23aa08960174c86dede0a28108789662e53  elcreator/alattex      0.5.1
 aSocialAuth  github     elcreator/aSocialAuth    main     b0a84bee68451c576879a5aa9d998ac801bee32c  elcreator/asocialauth  0.3.x-dev
 eMCP         packagist  evolution-cms/evo-mcp    main     3d0901996dd7e6057929b7758630d6356f8cf833  evolution-cms/emcp     0.4.0
+aPaywall     github     elcreator/aPaywall       main     aa0706051bb85062b253535cf61b7f251fe82680  elcreator/apaywall     0.1.3

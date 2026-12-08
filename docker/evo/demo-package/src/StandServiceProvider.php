@@ -9,14 +9,12 @@ use Illuminate\Support\Facades\Route;
 /**
  * The stand's own glue:
  *
- * - `saasAdSlot` (&slot=`top|inline|sidebar`): a house ad for visitors and Free readers, nothing for
- *   paid tiers (AdSlot; a temporary stand helper until aPaywall);
- * - `saasAccountNav`: the header's sign-in link or the reader's name and tier;
+ * - `saasAccountNav`: the header's sign-in link or the reader's name and level (aPaywall);
  * - the confirmation mail of a Free sign-up and its link (SignupConfirmation);
  * - the Site helper the Latte templates call, and a sign-out link for readers.
  *
- * Both snippets depend on the reader, so templates call them uncached only ([!...!] through
- * aLatteX's evoUncachedSnippet), and cacheable pages stay the same for everyone.
+ * The snippet depends on the reader, so templates call it uncached only ([!...!] through aLatteX's
+ * evoUncachedSnippet), like aPaywall's own snippets, and cacheable pages stay the same for everyone.
  */
 final class StandServiceProvider extends ServiceProvider
 {
@@ -27,18 +25,16 @@ final class StandServiceProvider extends ServiceProvider
 
     public function boot(): void
     {
-        $this->addSnippet('saasAdSlot', static fn ($params = []) => AdSlot::render(Membership::currentLevel(),
-            (string) (is_array($params) ? ($params['slot'] ?? '') : '')));
-
         $this->addSnippet('saasAccountNav', static function (): string {
             $reader = app(Site::class)->reader();
             if ($reader === null) {
                 return '<a class="tool" href="/login/">Sign in</a> <a class="tool tool--join" href="/register/">Join free</a>';
             }
             $name = htmlspecialchars($reader['name'] !== '' ? $reader['name'] : $reader['email'], ENT_QUOTES, 'UTF-8');
-            $tier = Tiers::PLANS[$reader['level']]['name'] ?? 'Free';
+            $tier = '<span class="tier tier--' . htmlspecialchars($reader['level'], ENT_QUOTES, 'UTF-8') . '">'
+                . htmlspecialchars($reader['label'], ENT_QUOTES, 'UTF-8') . '</span>';
 
-            return '<a class="tool" href="/account/">' . $name . ' <span class="tier tier--' . $reader['level'] . '">' . $tier . '</span></a>'
+            return '<a class="tool" href="/account/">' . $name . ' ' . $tier . '</a>'
                 . ' <a class="tool" href="/saas/logout">Sign out</a>';
         });
 

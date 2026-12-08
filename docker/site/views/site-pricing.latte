@@ -12,11 +12,11 @@
         <section class="plan plan--{$plan['key']}">
             <h2>{$plan['name']}</h2>
             <p class="plan__price"><strong>{$plan['monthly']} {$site->currency()}</strong> a month</p>
-            <p class="plan__year">{if $plan['key'] === 'free'}forever{else}or {$plan['yearly']} {$site->currency()} a year{/if}</p>
+            <p class="plan__year">{if $plan['lowest']}forever{else}or {$plan['yearly']} {$site->currency()} a year{/if}</p>
             <ul class="plan__benefits">
                 {foreach $plan['benefits'] as $benefit}<li>{$benefit}</li>{/foreach}
             </ul>
-            {if $plan['key'] === 'free'}
+            {if $plan['lowest']}
                 <a class="button button--ghost" href="/register/">Join free</a>
             {else}
                 <button class="button" type="button" disabled>Coming soon</button>

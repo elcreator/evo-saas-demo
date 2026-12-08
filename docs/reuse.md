@@ -15,9 +15,10 @@ detail how to build another demo from it. This page lists what is particular to 
 | `docker/evo/Dockerfile` | EVO 3.5 on PHP 8.4 + Apache; the package sources by `PACKAGES` mode; Composer runs in the image |
 | `docker/evo/sources.lock`, `sources.php` | the pinned commits of `PACKAGES=github` and the tool that fetches and re-pins them |
 | `docker/evo/composer.*.json` | the packages merged into the EVO core (`core/custom/composer.json`), one file per `PACKAGES` mode |
-| `docker/evo/entrypoint.sh` | installs EVO on first start, writes the DB config and the demo settings (aSocialAuth), publishes eMCP's config, copies the templates, migrates, starts ttyd; roles `web`, `worker`, `seed` |
+| `docker/evo/aPaywall.php` | the stand's aPaywall settings: levels, teaser, upsell pages, house ads; the entrypoint copies it into `core/custom` |
+| `docker/evo/entrypoint.sh` | installs EVO on first start, writes the DB config and the demo settings (aSocialAuth, aPaywall), publishes eMCP's config, copies the templates, migrates, starts ttyd; roles `web`, `worker`, `seed` |
 | `docker/evo/worker.sh` | the CMS task queue and `schedule:run`, every 5 seconds |
-| `docker/evo/demo-package/` | the stand's own glue (`evo-saas-demo/stand`): tiers, the reader's tier, house ads, the sign-up confirmation, template helpers; unit tests in `tests/` |
+| `docker/evo/demo-package/` | the stand's own glue (`evo-saas-demo/stand`): prices per level, the sign-up confirmation, template helpers; unit tests in `tests/` |
 | `docker/site/` | the Latte templates (`views/`) and the CSS, SVG ads and posters (`assets/`) |
 | `docker/inspector/` | the MCP Inspector image |
 | `docker/seed/seed.php` | the seed and the scenario commands; mounted read-only into the seed container |

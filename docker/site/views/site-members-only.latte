@@ -2,24 +2,19 @@
 {block bodyClass}page page--members{/block}
 {block content}
 {var $site = app('EvoSaasDemo\Site')}
-{* The unauthorized_page: the core forwards here with 401 and $_REQUEST['refurl'] = the refused page. Uncached. *}
+{* The unauthorized_page: the core forwards here with 401 and $_REQUEST['refurl'] = the refused page. Uncached.
+   aPaywallUpsell names the level that page needs, links to the pricing page and, for a visitor, to sign in and
+   come back. A level change counts on the next request, without a new sign-in (aPaywall). *}
 {var $refused = $site->refusedPage()}
 <div class="layout">
     <article class="article">
         <p class="eyebrow">Members only</p>
-        {if $refused}
-            <h1>{$refused['title']}</h1>
-            <p class="lead">{if $refused['access'] === 'gold'}This lesson is part of a video course included in Gold.{else}This article is for Silver and Gold members.{/if}</p>
-        {else}
-            <h1>{$pagetitle}</h1>
-        {/if}
-        {evoUncachedSnippet('saasAdSlot', ['slot' => 'inline'])}
-        <p><a class="button" href="/pricing/">See the tiers</a>
-            <a class="button button--ghost" href="/login/?return={$site->returnPath()|escapeUrl}">Sign in</a></p>
-        <p class="note">Already a member? Sign in again after a tier change: the core reads your groups when you sign in.</p>
+        <h1>{$refused ? $refused['title'] : $pagetitle}</h1>
+        {evoUncachedSnippet('aPaywallUpsell')}
+        {evoUncachedSnippet('aPaywallAds', ['slot' => 'inline'])}
     </article>
     <aside class="sidebar">
-        {evoUncachedSnippet('saasAdSlot', ['slot' => 'sidebar'])}
+        {evoUncachedSnippet('aPaywallAds', ['slot' => 'sidebar'])}
     </aside>
 </div>
 {/block}

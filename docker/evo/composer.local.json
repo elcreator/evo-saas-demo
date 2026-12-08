@@ -1,6 +1,6 @@
 {
     "name": "evolutioncms/custom",
-    "description": "evo-saas-demo, PACKAGES=local: aLatteX, aSocialAuth and eMCP come from the checkouts copied to /packages (paths are relative to core/custom)",
+    "description": "evo-saas-demo, PACKAGES=local: aLatteX, aSocialAuth, eMCP and aPaywall come from the checkouts copied to /packages (paths are relative to core/custom)",
     "minimum-stability": "dev",
     "prefer-stable": true,
     "repositories": [
@@ -27,6 +27,13 @@
         },
         {
             "type": "path",
+            "url": "../../../../../packages/aPaywall",
+            "options": {
+                "symlink": false
+            }
+        },
+        {
+            "type": "path",
             "url": "../../../../../packages/demo-stand",
             "options": {
                 "symlink": false
@@ -37,6 +44,7 @@
         "elcreator/alattex": "*@dev",
         "elcreator/asocialauth": "*@dev",
         "evolution-cms/emcp": "*@dev",
+        "elcreator/apaywall": "*@dev",
         "evo-saas-demo/stand": "*@dev"
     }
 }

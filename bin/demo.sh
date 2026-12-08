@@ -5,15 +5,16 @@
 #                           and sign-in; run it again at any time (idempotent)
 #   bin/demo.sh reset       destroy, then up: the stand from scratch (built images are kept)
 #   bin/demo.sh seed        run the seed again (idempotent)
-#   bin/demo.sh verify      every stand URL, the paywall and the ads per tier, the page cache, no
-#                           external hosts, the MCP tools of both tokens
+#   bin/demo.sh verify      every stand URL, the teaser, lock and ads per level, a level change
+#                           without a new sign-in, the page cache, no external hosts, the MCP tools
 #   bin/demo.sh credentials print the stand-local sign-ins and tokens
 #   bin/demo.sh pin         move docker/evo/sources.lock to the current head of every package
 #   bin/demo.sh down        stop the stand (volumes and secrets stay)
 #   bin/demo.sh destroy     stop it and delete its volumes, secrets and seed state
 #
 # Scenario commands (docs/scenarios/):
-#   bin/demo.sh tier EMAIL free|silver|gold   give a reader a tier (the seed sets the EVO groups)
+#   bin/demo.sh tier EMAIL free|silver|gold   give a reader a level (the seed sets the EVO groups); the
+#                                             reader's next request sees it, without a new sign-in
 #   bin/demo.sh compose ...                   any docker compose command on this project
 #
 # Settings live in .env (copied from .env.example on first run); the environment wins over .env,
@@ -54,7 +55,7 @@ secrets="$root/$secrets_rel"
 export DEMO_SECRETS_DIR="./$secrets_rel" # compose.yaml: the files behind the compose secrets
 export DEMO_IMAGE_PREFIX="${DEMO_IMAGE_PREFIX:-$project}" DEMO_IMAGE_TAG="${DEMO_IMAGE_TAG:-dev}"
 
-package_vars=(ALATTEX_SRC ASOCIALAUTH_SRC EMCP_SRC)
+package_vars=(ALATTEX_SRC ASOCIALAUTH_SRC EMCP_SRC APAYWALL_SRC)
 
 case "$PACKAGES" in
     github)
@@ -219,14 +220,21 @@ verify_urls() {
     check_url "eMCP (no token)" "$site/mcp/content" "HTTP 401" -X POST
 }
 
-expect_page() { # $1 label, $2 page (fetch output), $3 HTTP code, $4 ad slots, $5 text the page must contain
-    local code slots
-    code="$(code_of "$2")"
-    slots="$(slots_in "$2")"
-    if [ "$code" = "$3" ] && [ "$slots" = "$4" ] && grep -qF -- "$5" <<<"$2"; then
-        ok "$1" "HTTP $code, $slots ad slot(s)"
+expect_page() { # $1 label, $2 page (fetch output), $3 HTTP code, $4 ad slots, then +TEXT (must contain) or -TEXT (must not)
+    local label="$1" page="$2" want_code="$3" want_slots="$4" code slots arg miss=""
+    shift 4
+    code="$(code_of "$page")"
+    slots="$(slots_in "$page")"
+    for arg in "$@"; do
+        case "$arg" in
+            +*) grep -qF -- "${arg#+}" <<<"$page" || miss="$miss; no \"${arg#+}\"" ;;
+            -*) if grep -qF -- "${arg#-}" <<<"$page"; then miss="$miss; has \"${arg#-}\""; fi ;;
+        esac
+    done
+    if [ "$code" = "$want_code" ] && [ "$slots" = "$want_slots" ] && [ -z "$miss" ]; then
+        ok "$label" "HTTP $code, $slots ad slot(s)"
     else
-        bad "$1" "HTTP $code, $slots ad slot(s); expected HTTP $3, $4 ad slot(s) and \"$5\""
+        bad "$label" "HTTP $code, $slots ad slot(s)$miss; expected HTTP $want_code, $want_slots ad slot(s)"
     fi
 }
 
@@ -243,13 +251,34 @@ sign_in() { # $1 cookie jar, $2 e-mail, $3 password: aSocialAuth's e-mail and pa
     grep -qF "Signed in as" <<<"$account"
 }
 
+# Sentences of the seeded texts: the first paragraph of the Critiques article is its teaser, the second and
+# third must never reach a reader below Silver; the lesson's last paragraph only Gold.
+teaser_text="The reader sent a portrait of a flower seller"
+hidden_text="A red shop sign sits right next to her head"
+hidden_end="Warming it by a few hundred kelvin"
+lesson_text="Focus manually: autofocus hunts in the dark"
+
+# What each reader must get, by level: the free article, the Critiques article, the Gold lesson.
+expect_free_article() { expect_page "$1: free article" "$2" 200 "$3" "+article-body" "+Every photograph is a measured amount of light"; }
+expect_teaser() { # $1 label, $2 page, $3 ad slots, $4 "visitor" when the upgrade block must offer to sign in
+    expect_page "$1: Critiques, teaser" "$2" 200 "$3" "+$teaser_text" "+Upgrade to Silver" "-$hidden_text" "-$hidden_end" \
+        "$([ "${4:-}" = visitor ] && echo "+Already a member? Sign in" || echo "-Already a member? Sign in")"
+}
+expect_full_article() { expect_page "$1: Critiques, full text" "$2" 200 "$3" "+$teaser_text" "+$hidden_text" "+$hidden_end" "-paywall-upsell"; }
+expect_locked_lesson() { # $1 label, $2 page, $3 ad slots, more +/-TEXT: 401 and the Members only page with aPaywall's upgrade block
+    local label="$1" page="$2" slots="$3"
+    shift 3
+    expect_page "$label: Gold lesson, 401" "$page" 401 "$slots" "+Members only" "+is for Gold members" "+Upgrade to Gold"         "+href=\"/pricing/\"" "-$lesson_text" "$@"
+}
+expect_open_lesson() { expect_page "$1: Gold lesson" "$2" 200 "$3" "+lesson-body" "+$lesson_text" "-paywall-upsell"; }
+
 verify_tiers() {
     local site jar who email password
     site="$(site_url)"
-    echo "== Paywall and ads by tier (visitor requests carry no cookie)"
-    expect_page "visitor: free article" "$(fetch "$site$basics")" 200 3 "article-body"
-    expect_page "visitor: Critiques article" "$(fetch "$site$critiques")" 401 3 "Members only"
-    expect_page "visitor: Gold lesson" "$(fetch "$site$lesson")" 401 3 "Members only"
+    echo "== Teaser, lock and ads by level (visitor requests carry no cookie)"
+    expect_free_article "visitor" "$(fetch "$site$basics")" 3
+    expect_teaser "visitor" "$(fetch "$site$critiques")" 3 visitor
+    expect_locked_lesson "visitor" "$(fetch "$site$lesson")" 3 "+/login/?return=%2Fcourses%2Fnight-photography%2Flong-exposures-after-dark%2F"
     # A relative path: curl may be a native Windows build, which MSYS paths such as /tmp do not reach.
     mkdir -p "$root/tmp" && cd "$root"
     for who in jana silvia gustav; do
@@ -262,25 +291,53 @@ verify_tiers() {
         fi
         case "$who" in
             jana)
-                expect_page "jana (Free): free article" "$(fetch "$site$basics" -b "$jar")" 200 3 "article-body"
-                expect_page "jana (Free): Critiques" "$(fetch "$site$critiques" -b "$jar")" 401 3 "Members only"
+                expect_free_article "jana (Free)" "$(fetch "$site$basics" -b "$jar")" 3
+                expect_teaser "jana (Free)" "$(fetch "$site$critiques" -b "$jar")" 3
+                expect_locked_lesson "jana (Free)" "$(fetch "$site$lesson" -b "$jar")" 3 "-Already a member? Sign in"
                 ;;
             silvia)
-                expect_page "silvia (Silver): free article" "$(fetch "$site$basics" -b "$jar")" 200 0 "article-body"
-                expect_page "silvia (Silver): Critiques" "$(fetch "$site$critiques" -b "$jar")" 200 0 "article-body"
-                expect_page "silvia (Silver): Gold lesson" "$(fetch "$site$lesson" -b "$jar")" 401 0 "Members only"
+                expect_free_article "silvia (Silver)" "$(fetch "$site$basics" -b "$jar")" 0
+                expect_full_article "silvia (Silver)" "$(fetch "$site$critiques" -b "$jar")" 0
+                expect_locked_lesson "silvia (Silver)" "$(fetch "$site$lesson" -b "$jar")" 0
                 ;;
             gustav)
-                expect_page "gustav (Gold): free article" "$(fetch "$site$basics" -b "$jar")" 200 0 "article-body"
-                expect_page "gustav (Gold): Critiques" "$(fetch "$site$critiques" -b "$jar")" 200 0 "article-body"
-                expect_page "gustav (Gold): Gold lesson" "$(fetch "$site$lesson" -b "$jar")" 200 0 "lesson-body"
+                expect_free_article "gustav (Gold)" "$(fetch "$site$basics" -b "$jar")" 0
+                expect_full_article "gustav (Gold)" "$(fetch "$site$critiques" -b "$jar")" 0
+                expect_open_lesson "gustav (Gold)" "$(fetch "$site$lesson" -b "$jar")" 0
                 ;;
         esac
     done
 }
 
+verify_level_change() { # bin/demo.sh tier on a signed-in reader: the same session sees the new level on its next request
+    local site jar email=jana.test@example.test
+    site="$(site_url)"
+    jar="tmp/cookies-$project-jana.txt"
+    echo "== A level change counts on the next request of the same session (Jana, no new sign-in)"
+    if [ ! -s "$jar" ]; then
+        bad "jana: session" "no signed-in cookie jar"
+        return
+    fi
+    # Jana is Free again whatever happens below.
+    # shellcheck disable=SC2064 # expanded now: $email is local
+    trap "seed tier $email free >/dev/null 2>&1 || true" EXIT
+    seed tier "$email" silver >/dev/null 2>&1 || bad "tier $email silver" "the seed refused"
+    expect_full_article "jana, now Silver" "$(fetch "$site$critiques" -b "$jar")" 0
+    expect_locked_lesson "jana, now Silver" "$(fetch "$site$lesson" -b "$jar")" 0
+    seed tier "$email" gold >/dev/null 2>&1 || bad "tier $email gold" "the seed refused"
+    expect_open_lesson "jana, now Gold" "$(fetch "$site$lesson" -b "$jar")" 0
+    seed tier "$email" free >/dev/null 2>&1 || bad "tier $email free" "the seed refused"
+    trap - EXIT
+    expect_teaser "jana, Free again" "$(fetch "$site$critiques" -b "$jar")" 3
+    expect_locked_lesson "jana, Free again" "$(fetch "$site$lesson" -b "$jar")" 3
+}
+
+# A page without what depends on the reader: aPaywall's ad slots and the header's account links.
+without_reader() { perl -0pe 's#<aside class="paywall-ad.*?</aside>##gs; s#(<div class="masthead__tools">).*?(</div>)#$1$2#s' <<<"$1"; }
+headers_of() { curl -sS -m 30 -i "$@" 2>&1 | tr -d '\r' | sed '/^$/q'; }
+
 verify_cache() { # the free article is cacheable: the cached page must not hand one reader's variant to another
-    local site jar a g b ga gb id file
+    local site jar a g b ga gb id files headers
     site="$(site_url)"
     jar="tmp/cookies-$project-gustav.txt"
     echo "== Page cache: one free article, visitor -> Gold -> visitor, then Gold first after a cache clear"
@@ -288,14 +345,28 @@ verify_cache() { # the free article is cacheable: the cached page must not hand 
     a="$(fetch "$site$basics")"
     g="$(fetch "$site$basics" -b "$jar")"
     b="$(fetch "$site$basics")"
-    # The core's page cache file of the article: core/storage/bootstrap/docid_<id>[_<hash of the query>].pageCache.php
+    # The core's page cache files of the article: core/storage/bootstrap/docid_<id>_<hash>.pageCache.php. With
+    # cache_type = 2, aPaywall puts the sign-in state, level and document groups into the hash: one file per variant.
     id="$(seed page-id "$basics" 2>/dev/null | tail -n1 | tr -d '\r')"
-    file="$(compose exec -T evo sh -c "ls core/storage/bootstrap/ | grep -E '^docid_${id}[._]' || true" | tr -d '\r' | head -n1)"
-    if [ -n "$file" ]; then ok "page served from the cache" "$file"; else bad "page served from the cache" "no page cache file for $basics (#$id)"; fi
+    files="$(compose exec -T evo sh -c "ls core/storage/bootstrap/ | grep -E '^docid_${id}[._]' || true" | tr -d '\r')"
+    if [ -n "$files" ]; then ok "page served from the cache" "$(wc -l <<<"$files" | tr -d ' ') file(s): $(tr '\n' ' ' <<<"$files")"
+    else bad "page served from the cache" "no page cache file for $basics (#$id)"; fi
     if [ "$(slots_in "$a")/$(slots_in "$g")/$(slots_in "$b")" = 3/0/3 ] && [ "$(body_of "$a")" = "$(body_of "$g")" ] && [ "$(body_of "$a")" = "$(body_of "$b")" ]; then
         ok "visitor, Gold, visitor" "3/0/3 ad slots, same article text ($(body_of "$a"))"
     else
         bad "visitor, Gold, visitor" "$(slots_in "$a")/$(slots_in "$g")/$(slots_in "$b") ad slots, text $(body_of "$a")/$(body_of "$g")/$(body_of "$b")"
+    fi
+    if [ "$a" = "$b" ]; then ok "visitor before and after Gold" "identical responses"; else bad "visitor before and after Gold" "the responses differ"; fi
+    if [ "$(without_reader "$a" | md5sum)" = "$(without_reader "$g" | md5sum)" ] && ! grep -q 'paywall-ad' <<<"$g"; then
+        ok "visitor and Gold differ only so" "the 3 ad slots and the header's account links; no ad markup for Gold"
+    else
+        bad "visitor and Gold differ only so" "more than the ad slots and the account links differ"
+    fi
+    headers="$(headers_of "$site$basics")"
+    if grep -qi '^cache-control: private' <<<"$headers" && grep -qi '^vary: .*cookie' <<<"$headers"; then
+        ok "headers" "$(grep -i '^cache-control:' <<<"$headers" | head -n1); $(grep -i '^vary:' <<<"$headers" | head -n1)"
+    else
+        bad "headers" "expected Cache-Control: private and Vary: Cookie; got $(grep -iE '^(cache-control|vary):' <<<"$headers" | tr '\n' ' ')"
     fi
     seed clear-cache >/dev/null
     ga="$(fetch "$site$basics" -b "$jar")"
@@ -331,6 +402,7 @@ verify() {
     failures=0
     verify_urls
     verify_tiers
+    verify_level_change
     verify_cache
     verify_hosts
     verify_inspector

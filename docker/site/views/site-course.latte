@@ -2,7 +2,8 @@
 {block bodyClass}page page--course{/block}
 {block content}
 {var $site = app('EvoSaasDemo\Site')}
-{* The course page is public: description, syllabus and the lock. Its lessons are private (Gold). *}
+{* The course page is public: description, syllabus and the lock. Its lessons are private (Gold). The access_level
+   TV (gold) only names the course's level for the badges; the description is printed for everyone on purpose. *}
 <div class="layout">
     <article class="article">
         <p class="crumbs"><a href="/">Home</a> / <a href="/courses/">Courses</a></p>
@@ -20,7 +21,7 @@
         <p class="callout">Every lesson of this course is included in <a href="/pricing/">Gold</a>. Buying this course on its own comes in a later slice of the stand.</p>
     </article>
     <aside class="sidebar">
-        {evoUncachedSnippet('saasAdSlot', ['slot' => 'sidebar'])}
+        {evoUncachedSnippet('aPaywallAds', ['slot' => 'sidebar'])}
     </aside>
 </div>
 {/block}

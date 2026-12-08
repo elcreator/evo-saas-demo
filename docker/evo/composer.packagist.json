@@ -1,9 +1,13 @@
 {
     "name": "evolutioncms/custom",
-    "description": "evo-saas-demo, PACKAGES=packagist: every package comes from Packagist; pin the versions you want to show here. The stand's own glue (demo-stand) stays a path package.",
+    "description": "evo-saas-demo, PACKAGES=packagist: every package comes from Packagist, except aPaywall (not on Packagist yet: its GitHub repository by tag); pin the versions you want to show here. The stand's own glue (demo-stand) stays a path package.",
     "minimum-stability": "dev",
     "prefer-stable": true,
     "repositories": [
+        {
+            "type": "vcs",
+            "url": "https://github.com/elcreator/aPaywall"
+        },
         {
             "type": "path",
             "url": "../../../../../packages/demo-stand",
@@ -16,6 +20,7 @@
         "elcreator/alattex": "*",
         "elcreator/asocialauth": "*",
         "evolution-cms/emcp": "*",
+        "elcreator/apaywall": "^0.1.3",
         "evo-saas-demo/stand": "*@dev"
     }
 }

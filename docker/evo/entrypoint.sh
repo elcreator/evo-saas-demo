@@ -88,6 +88,8 @@ $c['providers']['google']['enabled'] = true;
 $c['providers']['google']['keys'] = ['id' => 'demo-client-id.apps.googleusercontent.com', 'secret' => 'demo-secret'];
 return $c;
 PHP
+# Levels Free < Silver < Gold on the EVO groups, the teaser, the upsell pages and the house ads.
+cp "$SHARE/aPaywall.php" "$settings/aPaywall.php"
 chown -R www-data:www-data "$CORE/custom" "$CORE/storage" "$CORE/config" "$SITE/assets"
 
 rm -f "$CORE/storage/cache/env.php"

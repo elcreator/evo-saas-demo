@@ -1,4 +1,5 @@
-# The stand's EVO image: Evolution CMS 3.5.x on PHP 8.4 + Apache with aLatteX, aSocialAuth and eMCP.
+# The stand's EVO image: Evolution CMS 3.5.x on PHP 8.4 + Apache with aLatteX, aSocialAuth, eMCP and
+# aPaywall.
 # Composer runs here, in the image, never in a checkout. The site is installed on MariaDB at first
 # start (entrypoint.sh).
 #
@@ -19,6 +20,7 @@ COPY --from=evo . /evo/
 COPY --from=alattex . /packages/aLatteX
 COPY --from=asocialauth . /packages/aSocialAuth
 COPY --from=emcp . /packages/eMCP
+COPY --from=apaywall . /packages/aPaywall
 COPY docker/evo/composer.local.json /composer.json
 
 FROM scratch AS sources-packagist
@@ -57,7 +59,7 @@ COPY --from=sources /packages/ /packages/
 COPY docker/evo/demo-package /packages/demo-stand
 RUN rm -rf /packages/*/vendor /packages/*/tmp /packages/*/.git /packages/*/composer.lock /packages/.gitkeep /packages/*/.gitkeep \
     && if [ "$PACKAGES" = local ]; then \
-        for p in aLatteX aSocialAuth eMCP; do \
+        for p in aLatteX aSocialAuth eMCP aPaywall; do \
             [ -f "/packages/$p/composer.json" ] || { echo "PACKAGES=local but the $p build context has no composer.json: set its path in .env" >&2; exit 1; }; \
         done; \
     elif [ "$PACKAGES" != packagist ] && [ "$PACKAGES" != github ]; then echo "PACKAGES must be github, local or packagist" >&2; exit 1; fi
@@ -91,6 +93,8 @@ COPY docker/evo/entrypoint.sh /usr/local/bin/evo-entrypoint.sh
 COPY docker/evo/worker.sh /usr/local/bin/evo-worker.sh
 COPY docker/evo/term-shell.sh /usr/local/bin/term-shell.sh
 COPY docker/evo/emcp-settings.php /usr/local/share/evo-demo/
+# The levels, teaser, upsell pages and house ads of aPaywall (copied into core/custom by the entrypoint).
+COPY docker/evo/aPaywall.php /usr/local/share/evo-demo/
 RUN chmod +x /usr/local/bin/evo-entrypoint.sh /usr/local/bin/evo-worker.sh /usr/local/bin/term-shell.sh
 
 ENTRYPOINT ["/usr/local/bin/evo-entrypoint.sh"]
