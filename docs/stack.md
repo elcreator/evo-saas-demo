@@ -14,9 +14,11 @@ The site and its manager, on PHP 8.4 and MariaDB 10.11.
   `membergroup_access`; context 1 is the web side. The stand's tiers are these groups
   (see [README, Tiers](../README.md#tiers)).
 - **`privateweb`.** A document in a document group that a user group reads on the web is private.
-  `EvolutionCMS\Support\DocumentPrivacy` (3.5.9+) recomputes the flag from the groups; the seed
-  calls `DocumentPrivacy::refreshAll(DocumentPrivacy::WEB)` after it writes them, as the access
-  screen of the manager does.
+  `EvolutionCMS\Support\DocumentPrivacy` (3.5.9+) recomputes the flag from the groups; after it
+  writes them, the seed calls `DocumentPrivacy::refresh($id, DocumentPrivacy::WEB)` for each of its
+  own documents, so no other document on the site changes its privacy. A re-seed of an older stand
+  takes only the seeded articles out of the old `Member articles` group, and removes the group only
+  when no other document is left in it.
 - **401 and `unauthorized_page`.** A visitor without access to a private document gets HTTP 401
   and the page set as `unauthorized_page` (here *Members only*); `$_REQUEST['refurl']` holds the id
   of the refused page, which the upsell page uses.

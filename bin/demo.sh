@@ -310,7 +310,7 @@ verify_tiers() {
 }
 
 verify_level_change() { # bin/demo.sh tier on a signed-in reader: the same session sees the new level on its next request
-    local site jar email=jana.test@example.test
+    local site jar email=jana.test@example.test before after
     site="$(site_url)"
     jar="tmp/cookies-$project-jana.txt"
     echo "== A level change counts on the next request of the same session (Jana, no new sign-in)"
@@ -318,18 +318,28 @@ verify_level_change() { # bin/demo.sh tier on a signed-in reader: the same sessi
         bad "jana: session" "no signed-in cookie jar"
         return
     fi
-    # Jana is Free again whatever happens below.
-    # shellcheck disable=SC2064 # expanded now: $email is local
-    trap "seed tier $email free >/dev/null 2>&1 || true" EXIT
+    # Jana gets back the level she has now, whatever happens below.
+    before="$(seed level "$email" 2>/dev/null | tail -n1 | tr -d '\r')"
+    if ! [[ "$before" =~ ^[a-z][a-z0-9_-]*$ ]]; then
+        bad "jana: level before" "cannot read it (${before:-nothing}); the level change is not tried"
+        return
+    fi
+    # shellcheck disable=SC2064 # expanded now: $email and $before are local
+    trap "seed tier $email $before >/dev/null 2>&1 || true" EXIT
     seed tier "$email" silver >/dev/null 2>&1 || bad "tier $email silver" "the seed refused"
     expect_full_article "jana, now Silver" "$(fetch "$site$critiques" -b "$jar")" 0
     expect_locked_lesson "jana, now Silver" "$(fetch "$site$lesson" -b "$jar")" 0
     seed tier "$email" gold >/dev/null 2>&1 || bad "tier $email gold" "the seed refused"
     expect_open_lesson "jana, now Gold" "$(fetch "$site$lesson" -b "$jar")" 0
     seed tier "$email" free >/dev/null 2>&1 || bad "tier $email free" "the seed refused"
-    trap - EXIT
     expect_teaser "jana, Free again" "$(fetch "$site$critiques" -b "$jar")" 3
     expect_locked_lesson "jana, Free again" "$(fetch "$site$lesson" -b "$jar")" 3
+    if [ "$before" != free ]; then
+        seed tier "$email" "$before" >/dev/null 2>&1 || bad "tier $email $before" "Jana's level could not be restored"
+    fi
+    trap - EXIT
+    after="$(seed level "$email" 2>/dev/null | tail -n1 | tr -d '\r')"
+    if [ "$after" = "$before" ]; then ok "jana: level restored" "$before"; else bad "jana: level restored" "$after, expected $before"; fi
 }
 
 # A page without what depends on the reader: aPaywall's ad slots and the header's account links.

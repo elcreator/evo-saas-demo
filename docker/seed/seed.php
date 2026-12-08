@@ -12,6 +12,7 @@
  *                         warnings, the site settings, the MCP tokens
  *   tier EMAIL LEVEL      give a reader a level of aPaywall's `levels` (free|silver|gold here):
  *                         \UserManager::setGroups with the reader's full group list
+ *   level EMAIL           a reader's level code (verify saves it before it changes the level)
  *   tokens                the eMCP tokens of the admin and the membership manager
  *   page-id PATH          the document id of a site path (/basics/light-and-exposure/)
  *   clear-cache           clear the CMS caches, the page cache included
@@ -484,12 +485,16 @@ function stepTiers(): void
         $userGroups[$name] = (int) (db()->table('membergroup_names')->where('name', $name)->value('id')
             ?? db()->table('membergroup_names')->insertGetId(['name' => $name]));
     }
-    // Earlier stands kept the members' articles private: drop that group, so the core no longer answers 401 there.
-    $retired = db()->table('documentgroup_names')->whereIn('name', RETIRED_DOCUMENT_GROUPS)->pluck('id')->all();
-    if ($retired !== []) {
-        db()->table('document_groups')->whereIn('document_group', $retired)->delete();
-        db()->table('membergroup_access')->whereIn('documentgroup', $retired)->delete();
-        db()->table('documentgroup_names')->whereIn('id', $retired)->delete();
+    // Earlier stands kept the members' articles private: they leave that group, so the core no longer answers 401
+    // there. Any other document in it stays, and so do the group and its access.
+    foreach (db()->table('documentgroup_names')->whereIn('name', RETIRED_DOCUMENT_GROUPS)->pluck('id') as $retired) {
+        $members = db()->table('document_groups')->where('document_group', $retired)->pluck('document')->all();
+        $plan = \EvoSaasDemo\RetiredGroup::plan($members, array_values($state['articles']));
+        db()->table('document_groups')->where('document_group', $retired)->whereIn('document', $plan['remove'])->delete();
+        if ($plan['drop']) {
+            db()->table('membergroup_access')->where('documentgroup', $retired)->delete();
+            db()->table('documentgroup_names')->where('id', $retired)->delete();
+        }
     }
     $documentGroups = [];
     $members = [];
@@ -515,8 +520,12 @@ function stepTiers(): void
                 ['context' => 1]); // 1 = web
         }
     }
-    // Saved past the manager, so the core does not derive privateweb itself: recompute it as the access screen does (3.5.9+).
-    \EvolutionCMS\Support\DocumentPrivacy::refreshAll(\EvolutionCMS\Support\DocumentPrivacy::WEB);
+    // Saved past the manager, so the core does not derive privateweb itself: recompute it (3.5.9+), for the seed's own
+    // documents only, so nothing else on the site changes its privacy.
+    $seeded = array_merge(array_values($state['articles']), array_values($state['courses']), array_values($state['lessons']));
+    foreach ($seeded as $document) {
+        \EvolutionCMS\Support\DocumentPrivacy::refresh((int) $document, \EvolutionCMS\Support\DocumentPrivacy::WEB);
+    }
     evo()->clearCache('full');
     state(['tiers' => ['user_groups' => $userGroups, 'document_groups' => $documentGroups]]);
     foreach (levels()->all() as $level) {
@@ -525,8 +534,8 @@ function stepTiers(): void
                 . (($access[$userGroup] ?? []) === [] ? '' : ', reads ' . implode(', ', array_map(static fn ($g) => "\"$g\"", $access[$userGroup]))));
         }
     }
-    say('Tiers: privateweb recomputed (DocumentPrivacy::refreshAll): ' . db()->table('site_content')->where('privateweb', 1)->count()
-        . ' private documents');
+    say('Tiers: privateweb recomputed (DocumentPrivacy::refresh) on ' . count($seeded) . ' seeded documents: '
+        . db()->table('site_content')->whereIn('id', $seeded)->where('privateweb', 1)->count() . ' private');
 }
 
 /** A reader or manager account: an EVO user that can sign in (verified). */
@@ -620,6 +629,13 @@ function stepTier(string $email, string $tier): void
     say('groups on every page (no new sign-in).');
 }
 
+function stepLevel(string $email): void
+{
+    $id = (int) db()->table('user_attributes')->where('email', $email)->value('internalKey');
+    $id > 0 || fail("no user with the e-mail $email");
+    say(paywall()->level($id));
+}
+
 function stepVerify(): void
 {
     $state = state();
@@ -694,6 +710,7 @@ if ($action === 'step') {
         'users' => stepUsers(),
         'tokens' => stepTokens(),
         'tier' => stepTier($args[0], $args[1]),
+        'level' => stepLevel($args[0]),
         'verify' => stepVerify(),
         'page-id' => stepPageId($args[0]),
         'clear-cache' => evo()->clearCache('full'),
@@ -730,6 +747,10 @@ switch ($action) {
         step('tier', $argv[2] ?? fail('usage: tier EMAIL free|silver|gold'), $argv[3] ?? fail('usage: tier EMAIL free|silver|gold'));
         exit(0);
 
+    case 'level':
+        step('level', $argv[2] ?? fail('usage: level EMAIL'));
+        exit(0);
+
     case 'page-id':
         step('page-id', $argv[2] ?? fail('usage: page-id PATH'));
         exit(0);
@@ -745,4 +766,4 @@ switch ($action) {
         exit(0);
 }
 
-fail('usage: seed.php seed|verify|tier|tokens|page-id|clear-cache');
+fail('usage: seed.php seed|verify|tier|level|tokens|page-id|clear-cache');
