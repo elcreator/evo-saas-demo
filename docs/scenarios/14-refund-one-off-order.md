@@ -2,7 +2,7 @@
 
 The admin refunds a paid store order from the order screen of the EVO manager. aFina refunds the
 Stripe payment; the refund reaches the sCommerce ledger through a signed webhook. A double click
-on **Refund** does not refund twice, and the membership manager has no refund button at all.
+on **Refund** does not refund twice, and the membership manager cannot refund.
 
 Packages: sCommerce (order screen, payments ledger, `scommerce_payment_refund`), aFina
 (`afina_refund`, refunds and `PaymentRefunded`), aFinaStripe (Refunds API, `refund.*` webhooks),
@@ -25,7 +25,8 @@ $ bin/demo.sh order --as silvia --items RAW-STREET-01:1
 
 Sign in to <http://localhost:8631/manager/> as `admin`, open *Commerce*, then the order. The
 *Payments* block lists the card row (`final`, `captured`, `stripe-test`, the PaymentIntent
-`pi_local_...`) with an amount field prefilled with the refundable amount and **Refund**. Click it.
+`pi_local_...`) with an amount field prefilled with the refundable amount and **Refund**. Click it, then **Run** in sCommerce's confirm box; the block says *Sending the
+request to the payment provider...*, and after a reload the ledger has a `refund` row.
 
 The seed does the same with the manager's own form, posted a second time as a double click
 (`bin/demo.sh refund LENS-1004 rest --twice` for another order):
@@ -50,15 +51,16 @@ The seed does the same with the manager's own form, posted a second time as a do
 ```
 
 The refund is a second ledger row, `refund refunded 5.00`, written by aFina's ledger consumer
-when `PaymentRefunded` arrives. *outstanding* is sCommerce's own sum: the order total less what was
-kept, so a fully refunded order that is not cancelled shows its total as due again. Cancel the
-order on the same screen when the purchase is void. The reader's order block on the site (account,
-thank-you) says *Refunded 5.00 EUR*.
+when `PaymentRefunded` arrives. *outstanding* is sCommerce's own balance: the order total less captured
+minus refunded, so after a refund the refunded amount counts as due again. The site treats a refunded
+order as settled: the reader's order block (account, thank-you) says *Refunded 5.00 €*, and its pay
+page offers no payment.
 
 ## 3. Who may refund
 
 The Administrator role holds `scommerce_payment_refund` and `afina_refund`; the role
-*Membership manager* holds neither, so `manager` sees the ledger without a Refund button.
+*Membership manager* holds neither, and on this stand cannot open the *Commerce* module at all
+(*You don't have enough privileges for this action!*).
 `bin/demo.sh verify` checks both:
 
 ```text
