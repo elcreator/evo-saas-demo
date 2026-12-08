@@ -55,7 +55,7 @@ Frame & Light <hello@framelight.example.test> -> mia.reader@example.test | Confi
 The mail holds one link, with the core's verification key (`\UserManager::getVerifiedKey`):
 
 ```text
-http://localhost:8631/saas/confirm?user=mia.reader&key=8b86b9e5...
+http://localhost:8631/saas/confirm?user=mia.reader&key=<32 hex characters>
 ```
 
 ## 5. Confirm and sign in
@@ -70,12 +70,20 @@ Location: http://localhost:8631/login/?confirmed=1
 Your e-mail address is confirmed. Sign in below.
 ```
 
-A link that was used already, or a wrong key, shows *This confirmation link is not valid (any
-more).* Sign in with the address and password:
+Sign in with the address and password:
 
 ```text
 HTTP/1.1 302 Found
 Location: http://localhost:8631/account/
+
+Signed in as Mia Reader (mia.reader@example.test).
+```
+
+The link works once. Opened again, or with a wrong key, it leads to the sign-in page with
+*This confirmation link is not valid (any more).*:
+
+```text
+Location: http://localhost:8631/login/?confirmed=0
 ```
 
 ## 6. What a Free reader gets
@@ -104,14 +112,20 @@ $ curl -s -o /dev/null -w '%{http_code}\n' -b tmp/mia.txt http://localhost:8631/
 ## 7. Password reset
 
 **Forgot your password?** on the sign-in page opens aSocialAuth's `recover` form
-(`/login/?form=recover`). After sending it, Mailpit holds:
+(`/login/?form=recover`). Send it with `mia.reader@example.test`:
 
 ```text
-nora.new@example.test | Reset your password
+If that address has an account, a reset link is on its way.
 ```
 
-Its link opens <http://localhost:8631/reset-password/> (`credentials.reset_path`) with the token,
-where the new password is set.
+Mailpit holds:
+
+```text
+Frame & Light <hello@framelight.example.test> -> mia.reader@example.test | Reset your password
+```
+
+Its link opens the reset page (`credentials.reset_path`) with the token,
+`http://localhost:8631/reset-password/?hash=<32 hex characters>`, where the new password is set.
 
 ## What to check
 
