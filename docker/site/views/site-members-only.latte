@@ -1,0 +1,25 @@
+{layout 'site-base.latte'}
+{block bodyClass}page page--members{/block}
+{block content}
+{var $site = app('EvoSaasDemo\Site')}
+{* The unauthorized_page: the core forwards here with 401 and $_REQUEST['refurl'] = the refused page. Uncached. *}
+{var $refused = $site->refusedPage()}
+<div class="layout">
+    <article class="article">
+        <p class="eyebrow">Members only</p>
+        {if $refused}
+            <h1>{$refused['title']}</h1>
+            <p class="lead">{if $refused['access'] === 'gold'}This lesson is part of a video course included in Gold.{else}This article is for Silver and Gold members.{/if}</p>
+        {else}
+            <h1>{$pagetitle}</h1>
+        {/if}
+        {evoUncachedSnippet('saasAdSlot', ['slot' => 'inline'])}
+        <p><a class="button" href="/pricing/">See the tiers</a>
+            <a class="button button--ghost" href="/login/?return={$site->returnPath()|escapeUrl}">Sign in</a></p>
+        <p class="note">Already a member? Sign in again after a tier change: the core reads your groups when you sign in.</p>
+    </article>
+    <aside class="sidebar">
+        {evoUncachedSnippet('saasAdSlot', ['slot' => 'sidebar'])}
+    </aside>
+</div>
+{/block}

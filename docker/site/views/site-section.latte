@@ -1,0 +1,17 @@
+{layout 'site-base.latte'}
+{block bodyClass}page page--section{/block}
+{block content}
+{var $site = app('EvoSaasDemo\Site')}
+<header class="pagehead">
+    <p class="crumbs"><a href="/">Home</a> / {$pagetitle}</p>
+    <h1>{$pagetitle}</h1>
+    {if $introtext}<p class="lead">{$introtext}</p>{/if}
+</header>
+<div class="grid">
+    {foreach $site->children((int) $id) as $item}
+        {include 'site-card.latte', item: $item, site: $site}
+    {else}
+        <p>Nothing here yet.</p>
+    {/foreach}
+</div>
+{/block}

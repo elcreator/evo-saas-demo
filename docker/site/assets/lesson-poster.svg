@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720" width="1280" height="720">
+  <rect width="1280" height="720" fill="#1d2a3a"/>
+  <g fill="#f3efe6" opacity=".2"><circle cx="200" cy="120" r="3"/><circle cx="420" cy="80" r="2"/><circle cx="900" cy="140" r="3"/><circle cx="1100" cy="60" r="2"/><circle cx="700" cy="200" r="2"/></g>
+  <circle cx="640" cy="360" r="90" fill="#c47a1c"/>
+  <path d="M610 310 L700 360 L610 410z" fill="#fff"/>
+  <text x="640" y="520" text-anchor="middle" font-family="Georgia, serif" font-size="34" fill="#f3efe6">Lesson video: a local placeholder, no external player</text>
+</svg>

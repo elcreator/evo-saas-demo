@@ -1,0 +1,30 @@
+{layout 'site-base.latte'}
+{block bodyClass}page page--article{/block}
+{block content}
+{var $site = app('EvoSaasDemo\Site')}
+{var $access = $site->access((int) $id)}
+<div class="layout">
+    <article class="article">
+        <p class="crumbs"><a href="/">Home</a>{foreach $site->sections() as $section}{if $section['id'] === (int) $parent} / <a href="{$section['url']}">{$section['title']}</a>{/if}{/foreach}</p>
+        <h1>{$pagetitle}</h1>
+        <p class="meta"><span class="badge badge--{$access}">{$site->accessLabel($access)}</span></p>
+        {if $introtext}<p class="lead">{$introtext}</p>{/if}
+        <img class="article__cover" src="/assets/site/covers/{$alias}.jpg" alt="" width="1200" height="750">
+        {evoUncachedSnippet('saasAdSlot', ['slot' => 'inline'])}
+        <div class="prose">
+<!--article-body-->
+{$content|noescape}
+<!--/article-body-->
+        </div>
+    </article>
+    <aside class="sidebar">
+        {evoUncachedSnippet('saasAdSlot', ['slot' => 'sidebar'])}
+        <h2 class="sidebar__title">More in this section</h2>
+        <ul class="list">
+            {foreach $site->children((int) $parent) as $item}
+                {if $item['id'] !== (int) $id}<li><a href="{$item['url']}">{$item['title']}</a></li>{/if}
+            {/foreach}
+        </ul>
+    </aside>
+</div>
+{/block}

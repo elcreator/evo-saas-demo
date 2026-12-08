@@ -1,0 +1,17 @@
+{layout 'site-base.latte'}
+{block bodyClass}page page--lesson{/block}
+{block content}
+{var $site = app('EvoSaasDemo\Site')}
+<article class="article article--wide">
+    <p class="crumbs"><a href="/">Home</a> / <a href="/courses/">Courses</a> / <a href="{$evo->makeUrl((int) $parent)}">Course</a></p>
+    <h1>{$pagetitle}</h1>
+    {if $introtext}<p class="lead">{$introtext}</p>{/if}
+    {* A local poster instead of a video player: no third-party player on the stand. *}
+    <img class="lesson__poster" src="/assets/site/lesson-poster.svg" alt="Lesson video (placeholder)" width="1280" height="720">
+    <div class="prose">
+<!--lesson-body-->
+{$content|noescape}
+<!--/lesson-body-->
+    </div>
+</article>
+{/block}

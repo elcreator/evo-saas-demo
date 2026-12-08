@@ -1,0 +1,26 @@
+{layout 'site-base.latte'}
+{block bodyClass}page page--home{/block}
+{block content}
+{var $site = app('EvoSaasDemo\Site')}
+<section class="hero">
+    <div class="hero__text">
+        <p class="eyebrow">A photography school</p>
+        <h1>See the light before you take the picture</h1>
+        <p class="lead">Short articles on light, exposure and composition, honest critiques of real frames, and video courses on night photography and portraits.</p>
+        <p><a class="button" href="/basics/">Start with the basics</a> <a class="button button--ghost" href="/pricing/">Tiers and prices</a></p>
+    </div>
+    <img class="hero__image" src="/assets/site/hero.svg" alt="" width="640" height="420">
+</section>
+<section class="section">
+    <h2>What you can read</h2>
+    <div class="cards">
+        {foreach $site->sections() as $section}
+            <a class="card card--section" href="{$section['url']}">
+                <span class="badge badge--{$section['access']}">{$site->accessLabel($section['access'])}</span>
+                <span class="card__title">{$section['title']}</span>
+                <span class="card__intro">{$section['intro']}</span>
+            </a>
+        {/foreach}
+    </div>
+</section>
+{/block}

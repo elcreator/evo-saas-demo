@@ -1,0 +1,38 @@
+{* Layout of Frame & Light (aLatteX file template). Every page extends it with {layout 'site-base.latte'}.
+   Pages may be cached: everything that depends on the reader (name, tier, ads) is an uncached snippet. *}
+{var $site = app('EvoSaasDemo\Site')}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>{$pagetitle} · Frame &amp; Light</title>
+    {if $introtext}<meta name="description" content="{$introtext}">{/if}
+    <link rel="stylesheet" href="/assets/site/site.css">
+    <link rel="icon" href="/assets/site/mark.svg" type="image/svg+xml">
+</head>
+<body class="{block bodyClass}page{/block}">
+<header class="masthead">
+    <div class="wrap masthead__row">
+        <a class="brand" href="/"><img src="/assets/site/mark.svg" alt="" width="28" height="28"> Frame &amp; Light</a>
+        <nav class="nav" aria-label="Sections">
+            {foreach $site->sections() as $section}
+                <a href="{$section['url']}" class="{if $section['id'] === (int) $id || $section['id'] === (int) $parent}is-active{/if}">{$section['title']}</a>
+            {/foreach}
+            <a href="/pricing/" class="{if $alias === 'pricing'}is-active{/if}">Pricing</a>
+        </nav>
+        <div class="masthead__tools">{evoUncachedSnippet('saasAccountNav')}</div>
+    </div>
+</header>
+<div class="wrap">{block topAd}{evoUncachedSnippet('saasAdSlot', ['slot' => 'top'])}{/block}</div>
+<main class="wrap main">
+{block content}{/block}
+</main>
+<footer class="footer">
+    <div class="wrap footer__row">
+        <p>Frame &amp; Light is the demo site of <strong>evo-saas-demo</strong>: Evolution CMS with tiers as user and document groups. Nothing here is for sale.</p>
+        <p class="footer__small">Templates in Latte (aLatteX) · sign-in and Free sign-up by aSocialAuth · MCP endpoint by eMCP · pictures drawn by the seed · house ads only, no ad network.</p>
+    </div>
+</footer>
+</body>
+</html>

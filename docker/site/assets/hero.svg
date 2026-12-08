@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 420" width="640" height="420">
+  <defs><linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1d2a3a"/><stop offset=".65" stop-color="#c47a1c"/><stop offset="1" stop-color="#f4d9a6"/></linearGradient></defs>
+  <rect width="640" height="420" rx="16" fill="url(#sky)"/>
+  <circle cx="470" cy="250" r="60" fill="#ffe7b0" opacity=".9"/>
+  <path d="M0 330 L120 250 L210 300 L330 210 L460 310 L560 260 L640 300 V420 H0z" fill="#2c3b4c"/>
+  <path d="M0 370 L160 320 L300 360 L440 330 L640 370 V420 H0z" fill="#1d2a3a"/>
+  <g transform="translate(90 70)" fill="none" stroke="#f3efe6" stroke-width="4"><rect width="150" height="100" rx="10"/><circle cx="75" cy="50" r="30"/><circle cx="75" cy="50" r="14"/><rect x="18" y="-14" width="34" height="14" rx="3"/></g>
+  <text x="32" y="400" font-family="Georgia, serif" font-size="22" fill="#f3efe6">Frame &amp; Light</text>
+</svg>

@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 970 120" width="970" height="120">
+  <rect width="970" height="120" rx="10" fill="#1d2a3a"/>
+  <circle cx="70" cy="60" r="38" fill="#c47a1c"/><circle cx="70" cy="60" r="18" fill="#1d2a3a"/>
+  <text x="135" y="55" font-family="Georgia, serif" font-size="30" fill="#fff">Read Frame &amp; Light without ads</text>
+  <text x="135" y="88" font-family="system-ui, sans-serif" font-size="18" fill="#cfd6de">Silver opens every article, Gold every course. Any paid tier removes all ads.</text>
+  <rect x="800" y="38" width="140" height="44" rx="22" fill="#c47a1c"/><text x="870" y="66" text-anchor="middle" font-family="system-ui, sans-serif" font-size="18" fill="#fff">See tiers</text>
+</svg>
