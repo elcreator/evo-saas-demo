@@ -45,7 +45,7 @@ Shown in: every page; `docker/site/views/`.
 
 ## aPaywall
 
-Access levels on top of the EVO user and document groups (tag 0.1.3).
+Access levels on top of the EVO user and document groups (tag 0.1.5).
 
 - **Levels.** Any number, with any codes, ordered by rank in the configuration; each level above
   the lowest is granted by an EVO user group, the lowest is everyone's. The stand's Free, Silver and
@@ -157,5 +157,3 @@ Not a product: the glue of this stand only.
 - `Store`: plain arrays of products, the cart, checkout, orders and their ledger for the store
   templates (uncached pages only).
 - `TestUsers`: the demo readers whose store orders are test orders (`demoStand.test_users`).
-- `CheckoutRules`: keeps aPaywall's withdrawal waiver optional when the order needs none (see the
-  README, *Stand workarounds*).
