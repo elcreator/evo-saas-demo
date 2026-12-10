@@ -1,6 +1,8 @@
 # evo-saas-demo: Frame & Light, a photography school with free and members-only articles and Gold
 # video courses, on Evolution CMS 3.5 with aLatteX, aSocialAuth and eMCP. Tiers are EVO user and
-# document groups; ads show only to visitors and Free readers. No payments in this slice.
+# document groups; ads show only to visitors and Free readers. One-off virtual goods (preset packs,
+# a course, a gift card) are sold with sCommerce, aFina, aFinaStripe and aVoucher; card payments run
+# against stripe-mock and the local Checkout mock. Subscriptions come in a later slice.
 #
 #   bin/demo.sh up        secrets, build, start, seed, verify (see README)
 #
@@ -19,9 +21,13 @@ x-evo: &evo
     dockerfile: docker/evo/Dockerfile
     args:
       PACKAGES: ${PACKAGES:-github}
+      PACKAGE_VERSIONS: ${PACKAGE_VERSIONS:-}
     secrets: [github_token]
     additional_contexts:
       evo: ${EVO_SRC:-docker/evo/no-package}
+      afina: ${AFINA_SRC:-docker/evo/no-package}
+      afinastripe: ${AFINASTRIPE_SRC:-docker/evo/no-package}
+      avoucher: ${AVOUCHER_SRC:-docker/evo/no-package}
       alattex: ${ALATTEX_SRC:-docker/evo/no-package}
       asocialauth: ${ASOCIALAUTH_SRC:-docker/evo/no-package}
       emcp: ${EMCP_SRC:-docker/evo/no-package}
@@ -32,15 +38,23 @@ x-evo: &evo
     EVO_DB_USER: evo
     EVO_DB_PASSWORD_FILE: /run/secrets/evo_db_password
     EVO_ADMIN_PASSWORD_FILE: /run/secrets/evo_admin_password
+    AFINA_SECRET_FILE: /run/secrets/afina_secret
     EVO_PUBLIC_URL: http://localhost:${DEMO_SITE_PORT:-8631}
     # The site's links (mails from the worker included) carry the published host and port.
     EVO_SITE_HOSTNAMES: localhost:${DEMO_SITE_PORT:-8631}
     SITE_PORT: ${DEMO_SITE_PORT:-8631}
+    # aFinaStripe sends test-key calls here instead of api.stripe.com (never for live keys): the
+    # local Checkout mock, which proxies the API to stripe-mock and serves the pay page.
+    AFINA_STRIPE_API_BASE: http://stripe-checkout:8080
+  # A live key is never sent anywhere but Stripe; the stand's live connection has a fake key, and
+  # api.stripe.com resolves to nowhere here, so a live card payment fails fast and offline.
+  extra_hosts:
+    - "api.stripe.com:127.0.0.1"
   volumes:
     - evo-custom:/var/www/html/core/custom
     - evo-assets:/var/www/html/assets
     - evo-storage:/var/www/html/core/storage
-  secrets: [evo_db_password, evo_admin_password]
+  secrets: [evo_db_password, evo_admin_password, afina_secret]
 
 x-mariadb: &mariadb
   image: mariadb:10.11
@@ -51,7 +65,30 @@ x-mariadb: &mariadb
     retries: 40
 
 services:
-  # ---- Mail catcher: every mail of the site (password resets) lands here (:8635).
+  # ---- Stripe API stand-in. It sends no webhooks: the Checkout mock signs and posts them.
+  stripe-mock:
+    image: stripe/stripe-mock:v0.207.0
+
+  # Local Stripe Checkout mock: API proxy to stripe-mock plus the hosted pay page (:8634).
+  stripe-checkout:
+    image: ${DEMO_IMAGE_PREFIX:-evo-saas-demo}-stripe-checkout:${DEMO_IMAGE_TAG:-dev}
+    build:
+      context: docker/stripe-checkout
+    environment:
+      STRIPE_MOCK_URL: http://stripe-mock:12111
+      PUBLIC_URL: http://localhost:${DEMO_STRIPE_CHECKOUT_PORT:-8634}
+      WEBHOOK_BASE: http://evo
+    ports:
+      - "127.0.0.1:${DEMO_STRIPE_CHECKOUT_PORT:-8634}:8080"
+    secrets: [stripe_webhook_secret]
+    volumes:
+      - stripe-checkout-data:/data
+      # The seed state holds the public id of the Stripe connection, the path of aFina's webhook.
+      - evo-custom:/evo-custom:ro
+    depends_on: [stripe-mock]
+
+  # ---- Mail catcher: every mail of the site (sign-up confirmations, password resets, gift card
+  # codes) lands here (:8635).
   mailpit:
     image: axllent/mailpit:v1.27
     environment:
@@ -81,7 +118,7 @@ services:
     environment:
       <<: *evo-env
       TERM_PASSWORD_FILE: /run/secrets/term_password
-    secrets: [evo_db_password, evo_admin_password, term_password]
+    secrets: [evo_db_password, evo_admin_password, afina_secret, term_password]
     ports:
       - "127.0.0.1:${DEMO_SITE_PORT:-8631}:${DEMO_SITE_PORT:-8631}"
       # The MCP Inspector runs in this container's network namespace; its ports are published here.
@@ -93,7 +130,7 @@ services:
       retries: 120
       start_period: 30s
 
-  # The CMS task queue and scheduler (aFina's deliveries join it with the paid slices).
+  # aFina's deliveries (the sCommerce ledger, aVoucher's gift cards), the CMS task queue and scheduler.
   evo-worker:
     <<: *evo
     environment:
@@ -104,7 +141,8 @@ services:
       evo:
         condition: service_started
 
-  # Content, tiers, users, MCP tokens; also runs the scenario commands (bin/demo.sh tier ...).
+  # Content, tiers, users, the store, connections, demo orders, MCP tokens; also runs the scenario
+  # commands (bin/demo.sh tier, order, refund ...).
   evo-seed:
     <<: *evo
     environment:
@@ -112,11 +150,16 @@ services:
       EVO_ROLE: seed
       EVO_WEB_HOST: evo
       MAILPIT_URL: http://mailpit:8025
+      STRIPE_SECRET_KEY_FILE: /run/secrets/stripe_secret_key
+      STRIPE_WEBHOOK_SECRET_FILE: /run/secrets/stripe_webhook_secret
+      STRIPE_CHECKOUT_URL: http://stripe-checkout:8080
+      STRIPE_CHECKOUT_PUBLIC_URL: http://localhost:${DEMO_STRIPE_CHECKOUT_PORT:-8634}
       MANAGER_PASSWORD_FILE: /run/secrets/manager_password
       JANA_PASSWORD_FILE: /run/secrets/jana_password
       SILVIA_PASSWORD_FILE: /run/secrets/silvia_password
       GUSTAV_PASSWORD_FILE: /run/secrets/gustav_password
-    secrets: [evo_db_password, evo_admin_password, manager_password, jana_password, silvia_password, gustav_password, inspector_token]
+    secrets: [evo_db_password, evo_admin_password, afina_secret, stripe_secret_key, stripe_webhook_secret, manager_password,
+      jana_password, silvia_password, gustav_password, inspector_token]
     volumes:
       - evo-custom:/var/www/html/core/custom
       - evo-assets:/var/www/html/assets
@@ -158,6 +201,12 @@ secrets:
     file: ${DEMO_SECRETS_DIR:-./secrets}/evo_db_root_password
   evo_admin_password:
     file: ${DEMO_SECRETS_DIR:-./secrets}/evo_admin_password
+  afina_secret:
+    file: ${DEMO_SECRETS_DIR:-./secrets}/afina_secret
+  stripe_secret_key:
+    file: ${DEMO_SECRETS_DIR:-./secrets}/stripe_secret_key
+  stripe_webhook_secret:
+    file: ${DEMO_SECRETS_DIR:-./secrets}/stripe_webhook_secret
   manager_password:
     file: ${DEMO_SECRETS_DIR:-./secrets}/manager_password
   jana_password:
@@ -179,4 +228,5 @@ volumes:
   # cache clear in one (the seed's) is seen by all.
   evo-storage:
   inspector-home:
+  stripe-checkout-data:
   mailpit-data:

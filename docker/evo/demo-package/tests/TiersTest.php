@@ -48,6 +48,7 @@ final class TiersTest extends TestCase
         self::assertSame([true, false, false], array_column($plans, 'lowest'));
         self::assertSame(['0', '6.90', '14.90'], array_column($plans, 'monthly'));
         self::assertSame(['0', '69.00', '149.00'], array_column($plans, 'yearly'));
+        self::assertSame(23, Tiers::VAT_RATE);
     }
 
     public function testLabelsComeFromTheLevelsAndUnpricedLevelsAreNotOffered(): void

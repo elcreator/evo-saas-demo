@@ -40,7 +40,7 @@ demo() { # $1 compose project ("" = none set), then the bin/demo.sh arguments
     shift
     env -u DEMO_SECRETS_DIR -u DEMO_IMAGES -u COMPOSE_PROJECT_NAME ${project:+COMPOSE_PROJECT_NAME=$project} \
         PATH="$work/stub:$PATH" DOCKER="$work/stub/docker" STUB_LOG="$log" PACKAGES=packagist \
-        DEMO_SITE_PORT=1 DEMO_MAILPIT_PORT=1 DEMO_INSPECTOR_PORT=1 DEMO_INSPECTOR_SANDBOX_PORT=1 bash "$stand/bin/demo.sh" "$@"
+        DEMO_SITE_PORT=1 DEMO_STRIPE_CHECKOUT_PORT=1 DEMO_MAILPIT_PORT=1 DEMO_INSPECTOR_PORT=1 DEMO_INSPECTOR_SANDBOX_PORT=1 bash "$stand/bin/demo.sh" "$@"
 }
 refused() { ! demo "$@" >/dev/null 2>&1; }
 # up writes the secrets, then stops at verify: nothing answers on the stub's ports.

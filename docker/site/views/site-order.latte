@@ -1,0 +1,21 @@
+{* An order: lines, the payments of the sCommerce ledger (refunds included) and what is still due. *}
+<section class="order" data-order-number="{$order['number']}">
+    <header class="order__head">
+        <h2>Order {$order['number']}{if $order['test']} <span class="tag">TEST</span>{/if}</h2>
+        <p class="order__status {if $order['paid']}is-paid{/if}">{if $order['refunded']}Refunded {$order['refundedText']}{elseif $order['paid']}Paid{elseif $order['payments']}Partly paid, {$order['outstandingText']} to pay{else}Awaiting payment{/if}</p>
+    </header>
+    <ul class="summary">
+        {foreach $order['lines'] as $line}
+            <li><span>{$line['quantity']} × {$line['title']} <small>{$line['sku']}</small></span><span>{$line['sum']}</span></li>
+        {/foreach}
+    </ul>
+    <p class="summary__total"><span>Total incl. 23 % VAT</span><strong>{$order['total']}</strong></p>
+    {if $order['payments']}
+        <h3>Payments</h3>
+        <ul class="payments">
+            {foreach $order['payments'] as $payment}
+                <li><span>{$payment['provider']}</span><span>{$payment['kind']} {$payment['status']}</span><span>{$payment['amount']}</span></li>
+            {/foreach}
+        </ul>
+    {/if}
+</section>

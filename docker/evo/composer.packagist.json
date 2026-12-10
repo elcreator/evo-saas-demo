@@ -17,10 +17,15 @@
         }
     ],
     "require": {
+        "seiger/scommerce": "^1.4.2",
+        "seiger/sgallery": "^1.5",
+        "elcreator/afina": "*",
+        "elcreator/afinastripe": "*",
+        "elcreator/avoucher": "*",
         "elcreator/alattex": "*",
         "elcreator/asocialauth": "*",
         "evolution-cms/emcp": "*",
-        "elcreator/apaywall": "^0.1.3",
+        "elcreator/apaywall": "^0.1.5",
         "evo-saas-demo/stand": "*@dev"
     }
 }

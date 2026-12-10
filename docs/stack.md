@@ -45,7 +45,7 @@ Shown in: every page; `docker/site/views/`.
 
 ## aPaywall
 
-Access levels on top of the EVO user and document groups (tag 0.1.3).
+Access levels on top of the EVO user and document groups (tag 0.1.5).
 
 - **Levels.** Any number, with any codes, ordered by rank in the configuration; each level above
   the lowest is granted by an EVO user group, the lowest is everyone's. The stand's Free, Silver and
@@ -97,6 +97,51 @@ manager permission of each action. Without a token the endpoint answers 401.
 Shown in: `bin/demo.sh verify` (the MCP Inspector lists the tools of both tokens), and the
 Inspector at <http://localhost:8636/>.
 
+## sCommerce
+
+The store, with sGallery for its pictures. On this stand:
+
+- **Virtual products** (`mode` 6): no delivery and no stock; `deliveries_on` is off, so the
+  checkout asks only for contact data and a payment method. Prices in EUR; order numbers start at
+  `LENS-1001`.
+- **Routes** the store pages call: `/scommerce/add-to-cart`, `remove-from-cart`, `set-order-data`,
+  `process-order`, `pay-order/{method}`. They need the session's CSRF token.
+- **Product page**: sCommerce renders every product with the template `s_commerce_product`; here
+  it is a Latte file.
+- **Payments ledger.** Each order keeps its payments in `s_order_payments` (captures and refunds);
+  what is still due is computed from it. The order screen of the manager (*Commerce*, an order)
+  lists the ledger and offers **Refund** on a row to a manager with `scommerce_payment_refund`.
+- **Test or live.** The event `sCommerce.ResolveCheckoutContext` decides whether an order is a
+  test order; the stand answers *test* for its demo readers.
+
+Shown in: [scenario 11](scenarios/11-one-off-pack-purchase.md) and [scenario 14](scenarios/14-refund-one-off-order.md).
+
+## aFina and aFinaStripe
+
+aFina is the payment layer behind sCommerce: provider connections (here Stripe, test and live),
+payment methods for the checkout (`afina:scommerce-payment-method`), payments and refunds with
+their events (`PaymentCaptured`, `PaymentRefunded`), and deliveries of those events to consumers:
+the sCommerce ledger (`afina/scommerce/ledger.v1`) and aVoucher's gift cards. The worker runs
+`afina:deliver`. A refund needs `afina_refund` besides sCommerce's permission; a second post of the
+same refund form returns the first result instead of refunding again.
+
+aFinaStripe is its Stripe provider: Stripe Checkout in `mode=payment`, refunds through the Refunds
+API, and signed webhooks at `/afina/finance/webhooks/<public id>`. Here it talks to the Checkout
+mock (`AFINA_STRIPE_API_BASE`), which proxies the API to stripe-mock.
+
+Shown in: [scenario 11](scenarios/11-one-off-pack-purchase.md) and [scenario 14](scenarios/14-refund-one-off-order.md).
+
+## aVoucher
+
+Gift cards. A product whose SKU is listed in `gift_cards.skus` (here `GIFT-25`) issues a code
+once its order is paid in full. The code is mailed, shown on the thank-you page to the session that
+placed the order (`[!aVoucherCodes!]`) and in the account (`[!aVoucherCodes? &for=`account`!]`).
+At checkout `[!aVoucherGiftCard!]` takes a code, and the payment method **Gift card**
+(`avoucher:giftcards:payment-method`) pays with it, in full or in part; the balance never goes
+below zero. Codes of test orders start with `TEST-`.
+
+Shown in: [scenario 16](scenarios/16-gift-card-for-one-off-purchases.md).
+
 ## The stand package (`docker/evo/demo-package`)
 
 Not a product: the glue of this stand only.
@@ -105,4 +150,10 @@ Not a product: the glue of this stand only.
 - `SignupConfirmation`: the confirmation mail of a Free sign-up and its `/saas/confirm` link.
 - `Site`: plain arrays for the templates, with levels and the reader's level from aPaywall; only
   `reader()`, `opens()` and `seesAds()` depend on the reader, and only uncached pages call them.
-- The snippet `saasAccountNav`: the header's sign-in links or the reader's name and level.
+- The snippet `saasAccountNav`: the header's sign-in links or the reader's name and level, and the
+  cart link.
+- `Catalogue`: what the store sells (SKU, kind, title, price) and the product of a course; the
+  seed creates the sCommerce products from it. Tiers are not in it.
+- `Store`: plain arrays of products, the cart, checkout, orders and their ledger for the store
+  templates (uncached pages only).
+- `TestUsers`: the demo readers whose store orders are test orders (`demoStand.test_users`).

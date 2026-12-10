@@ -1,9 +1,30 @@
 {
     "name": "evolutioncms/custom",
-    "description": "evo-saas-demo, PACKAGES=local: aLatteX, aSocialAuth, eMCP and aPaywall come from the checkouts copied to /packages (paths are relative to core/custom)",
+    "description": "evo-saas-demo, PACKAGES=local: aLatteX, aSocialAuth, eMCP, aPaywall, aFina, aFinaStripe and aVoucher come from the checkouts copied to /packages (paths are relative to core/custom); sCommerce and sGallery from Packagist",
     "minimum-stability": "dev",
     "prefer-stable": true,
     "repositories": [
+        {
+            "type": "path",
+            "url": "../../../../../packages/aFina",
+            "options": {
+                "symlink": false
+            }
+        },
+        {
+            "type": "path",
+            "url": "../../../../../packages/aFinaStripe",
+            "options": {
+                "symlink": false
+            }
+        },
+        {
+            "type": "path",
+            "url": "../../../../../packages/aVoucher",
+            "options": {
+                "symlink": false
+            }
+        },
         {
             "type": "path",
             "url": "../../../../../packages/aLatteX",
@@ -41,6 +62,11 @@
         }
     ],
     "require": {
+        "seiger/scommerce": "^1.4.2",
+        "seiger/sgallery": "^1.5",
+        "elcreator/afina": "*@dev",
+        "elcreator/afinastripe": "*@dev",
+        "elcreator/avoucher": "*@dev",
         "elcreator/alattex": "*@dev",
         "elcreator/asocialauth": "*@dev",
         "evolution-cms/emcp": "*@dev",

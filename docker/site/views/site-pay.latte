@@ -1,0 +1,48 @@
+{layout 'site-base.latte'}
+{block bodyClass}page page--pay{/block}
+{block topAd}{/block}
+{block head}{include 'site-store-head.latte'}{/block}
+{block content}
+{var $store = app('EvoSaasDemo\Store')}
+{var $order = $store->orderByIdentifier((string) ($_GET['order'] ?? ''))}
+{var $state = $order && $order['outstanding'] > 0 ? $store->paymentState($order['identifier'], false) : null}
+<header class="pagehead"><h1>Pay your order</h1></header>
+{if !$order}
+    <p>Order not found. <a href="/store/">Back to the store</a></p>
+{elseif $order['outstanding'] <= 0}
+    <p class="notice">Order {$order['number']} is paid. Nothing is due.</p>
+    {include 'site-order.latte', order: $order}
+{elseif $state !== null}
+    {* An earlier payment may still take the money: asking again could charge twice. *}
+    {var $resume = $state === 'stale' ? $store->resumePayment($order) : null}
+    {if $resume}
+        {* A cancelled checkout stays open at Stripe: back to the same session, no gift card (it would change the amount and open another). *}
+        <p class="notice" data-payment-processing data-payment-state="stale" data-payment-resume>You left the payment page before paying. Your payment of {$order['outstandingText']} is still open: continue it to pay order {$order['number']}.</p>
+        <div class="paylist" data-pay data-order="{$order['identifier']}" data-thanks="/thank-you/?order={$order['identifier']}">
+            <button type="button" class="method method--button {$resume['css_class'] ?? ''}" data-pay-method="{$resume['key']}">
+                <span class="method__text"><strong>Continue payment</strong><small>{$resume['title']}</small></span>
+            </button>
+        </div>
+        <p class="form-error" data-error hidden></p>
+    {else}
+        {include 'site-payment-state.latte', state: $state}
+    {/if}
+    {include 'site-order.latte', order: $order}
+{else}
+    {var $answer = $store->payResponse()}
+    <p class="lead">Order {$order['number']}: <strong>{$order['outstandingText']}</strong> to pay. The amount comes from the store's payments ledger.</p>
+    <div class="paylist" data-pay data-order="{$order['identifier']}" data-thanks="/thank-you/?order={$order['identifier']}">
+        {foreach $store->payMethods() as $payment}
+            <button type="button" class="method method--button {$payment['css_class'] ?? ''}" data-pay-method="{$payment['key']}">
+                <span class="method__text"><strong>{$payment['title']}</strong>{if !empty($payment['description'])}<small>{$payment['description']}</small>{/if}</span>
+            </button>
+        {/foreach}
+        {var $giftCard = $store->giftCardForm($order['identifier'])}
+        {if $giftCard !== ''}
+            <div class="method method--giftcard avoucher-giftcard" data-pay-giftcard><strong>Gift card</strong>{$giftCard|noescape}</div>
+        {/if}
+    </div>
+    <p class="form-error" data-error {if empty($_GET['error']) && !($answer && !$answer['success'])}hidden{/if}>{$_GET['error'] ?? ''}{if $answer && !$answer['success']}{$answer['message'] ?? ''}{if !empty($answer['error_code'])} ({$answer['error_code']}){/if}{/if}</p>
+    {include 'site-order.latte', order: $order}
+{/if}
+{/block}

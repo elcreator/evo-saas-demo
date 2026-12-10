@@ -1,0 +1,40 @@
+{* sCommerce renders every product page with the template whose alias is s_commerce_product; this is its Latte file. *}
+{layout 'site-base.latte'}
+{block bodyClass}page page--product{/block}
+{block head}{include 'site-store-head.latte'}{/block}
+{block content}
+{var $store = app('EvoSaasDemo\Store')}
+{var $product = $store->currentProduct()}
+{if !$product}
+    <p>This product is not available.</p>
+{else}
+<div class="layout">
+    <article class="article product" data-product="{$product['id']}">
+        <p class="crumbs"><a href="/">Home</a> / <a href="/store/">Store</a> / {$product['title']}</p>
+        <h1>{$product['title']}</h1>
+        <p class="meta"><span class="badge badge--{$product['kind']}">{$product['kindLabel']}</span></p>
+        <p class="lead">{$product['intro']}</p>
+        <img class="article__cover" src="{$product['cover']}" alt="" width="1200" height="750">
+        <div class="prose">{$product['content']|noescape}</div>
+        <p class="sku">SKU {$product['sku']}</p>
+    </article>
+    <aside class="sidebar buybox">
+        <p class="price price--big">{$product['price']}</p>
+        <p class="note">VAT 23 % included. Delivered online: nothing is shipped.</p>
+        {if $store->signedIn()}
+            <form class="buy" data-add>
+                <input type="hidden" name="productId" value="{$product['id']}">
+                <input type="hidden" name="optionId" value="0">
+                <input type="hidden" name="quantity" value="1">
+                <button class="button button--wide" type="submit">Add to cart</button>
+            </form>
+            <p><a href="/cart/">Go to the cart</a></p>
+        {else}
+            <p><a class="button button--wide" href="/login/?return={$product['url']}">Sign in to buy</a></p>
+            <p class="note">The stand takes test payments from its demo readers only.</p>
+        {/if}
+        <p class="toast" data-toast hidden></p>
+    </aside>
+</div>
+{/if}
+{/block}

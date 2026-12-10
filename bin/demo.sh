@@ -6,7 +6,8 @@
 #   bin/demo.sh reset       destroy, then up: the stand from scratch (built images are kept)
 #   bin/demo.sh seed        run the seed again (idempotent)
 #   bin/demo.sh verify      every stand URL, the teaser, lock and ads per level, a level change
-#                           without a new sign-in, the page cache, no external hosts, the MCP tools
+#                           without a new sign-in, the page cache, no external hosts, the MCP tools,
+#                           the store's demo orders, their payments and refunds, the mailed gift card
 #   bin/demo.sh credentials print the stand-local sign-ins and tokens
 #   bin/demo.sh pin         move docker/evo/sources.lock to the current head of every package
 #   bin/demo.sh down        stop the stand (volumes and secrets stay)
@@ -15,6 +16,12 @@
 # Scenario commands (docs/scenarios/):
 #   bin/demo.sh tier EMAIL free|silver|gold   give a reader a level (the seed sets the EVO groups); the
 #                                             reader's next request sees it, without a new sign-in
+#   bin/demo.sh order [--as jana|silvia|gustav] [--items SKU:QTY,...] [--method card|giftcard]
+#                     [--giftcard CODE|latest] [--unpaid]
+#                                             a store order through the storefront, paid on the Stripe mock
+#   bin/demo.sh status ORDER                  payment, ledger, refunds, gift cards and deliveries of ORDER
+#   bin/demo.sh refund ORDER [AMOUNT|rest] [--twice]
+#                                             the admin refunds the card payment on the order screen
 #   bin/demo.sh compose ...                   any docker compose command on this project
 #
 # Settings live in .env (copied from .env.example on first run); the environment wins over .env,
@@ -55,7 +62,7 @@ secrets="$root/$secrets_rel"
 export DEMO_SECRETS_DIR="./$secrets_rel" # compose.yaml: the files behind the compose secrets
 export DEMO_IMAGE_PREFIX="${DEMO_IMAGE_PREFIX:-$project}" DEMO_IMAGE_TAG="${DEMO_IMAGE_TAG:-dev}"
 
-package_vars=(ALATTEX_SRC ASOCIALAUTH_SRC EMCP_SRC APAYWALL_SRC)
+package_vars=(AFINA_SRC AFINASTRIPE_SRC AVOUCHER_SRC ALATTEX_SRC ASOCIALAUTH_SRC EMCP_SRC APAYWALL_SRC)
 
 case "$PACKAGES" in
     github)
@@ -65,7 +72,18 @@ case "$PACKAGES" in
     packagist)
         for v in "${package_vars[@]}"; do export "$v=docker/evo/no-package"; done
         ;;
-    local) ;;
+    local)
+        # A path package has no version of its own; aFinaStripe needs elcreator/afina ^0.1.8. Give the
+        # copies in the image "<major>.<minor>.x-dev" from the checkout's latest tag.
+        versions=""
+        for pair in aFina:AFINA_SRC aFinaStripe:AFINASTRIPE_SRC aVoucher:AVOUCHER_SRC; do
+            var="${pair#*:}"
+            src="${!var:-}"
+            tag="$( (cd "$root" && git -C "${src:-.}" describe --tags --abbrev=0) 2>/dev/null || true)" # relative: MSYS_NO_PATHCONV
+            if [[ "$tag" =~ ^v?([0-9]+)\.([0-9]+) ]]; then versions+="${pair%%:*}=${BASH_REMATCH[1]}.${BASH_REMATCH[2]}.x-dev "; fi
+        done
+        export PACKAGE_VERSIONS="${versions% }"
+        ;;
     *) die "PACKAGES is github, local or packagist (got $PACKAGES)" ;;
 esac
 
@@ -85,8 +103,8 @@ secret() { # $1 name, $2 value - written once, never overwritten
     fi
 }
 
-secret_names=(evo_db_password evo_db_root_password evo_admin_password manager_password jana_password silvia_password
-    gustav_password term_password inspector_token)
+secret_names=(evo_db_password evo_db_root_password evo_admin_password afina_secret stripe_secret_key stripe_webhook_secret
+    manager_password jana_password silvia_password gustav_password term_password inspector_token)
 
 remove_secrets() { # only this project's files: secrets/ also holds the folders of the other projects
     local name
@@ -101,6 +119,12 @@ make_secrets() {
     secret evo_db_password "$(random 24)"
     secret evo_db_root_password "$(random 24)"
     secret evo_admin_password "$(random 12)"
+    # aFina's credential key: 32 random bytes, base64 (aFina README, "Secrets").
+    secret afina_secret "$(head -c 32 /dev/urandom | base64 | tr -d '\n')"
+    # Fake Stripe credentials: stripe-mock accepts any sk_test_ key; the webhook secret is only
+    # shared between the Checkout mock (which signs) and aFinaStripe (which verifies). Nothing is real.
+    secret stripe_secret_key "sk_test_demo$(random 24 | tr -d '_-')"
+    secret stripe_webhook_secret "whsec_demo$(random 24 | tr -d '_-')"
     # Sign-ins of the membership manager, the three tier readers, the browser terminal and the Inspector UI.
     secret manager_password "$(random 12)"
     secret jana_password "$(random 12)"
@@ -116,9 +140,9 @@ port() { # $1 variable, $2 default: the environment, then .env (loaded above), t
 
 site_url() { echo "http://localhost:$(port DEMO_SITE_PORT 8631)"; }
 
-stand_ports() { # 8632-8634 and 8638 are reserved for later slices (.env.example) and not checked yet
-    echo "$(port DEMO_SITE_PORT 8631) $(port DEMO_MAILPIT_PORT 8635) $(port DEMO_INSPECTOR_PORT 8636)" \
-        "$(port DEMO_INSPECTOR_SANDBOX_PORT 8637)"
+stand_ports() { # 8632, 8633 and 8638 are reserved for later slices (.env.example) and not checked yet
+    echo "$(port DEMO_SITE_PORT 8631) $(port DEMO_STRIPE_CHECKOUT_PORT 8634) $(port DEMO_MAILPIT_PORT 8635)" \
+        "$(port DEMO_INSPECTOR_PORT 8636) $(port DEMO_INSPECTOR_SANDBOX_PORT 8637)"
 }
 
 check_docker() {
@@ -218,6 +242,11 @@ verify_urls() {
     check_url "Mailpit" "http://localhost:$(port DEMO_MAILPIT_PORT 8635)/" "Mailpit"
     check_url "MCP Inspector" "http://localhost:$(port DEMO_INSPECTOR_PORT 8636)/?MCP_INSPECTOR_API_TOKEN=$(cat "$secrets/inspector_token")" "<div id=\"root\""
     check_url "eMCP (no token)" "$site/mcp/content" "HTTP 401" -X POST
+    check_url "store" "$site/store/" "Golden hour"
+    check_url "product page" "$site/store/pack-golden-hour/" "PACK-GOLDEN-HOUR"
+    check_url "course for sale" "$site$course" "data-course-product=\"COURSE-NIGHT\""
+    check_url "cart (uncached, CSRF token)" "$site/cart/" "csrf-token"
+    check_url "Stripe Checkout mock" "http://localhost:$(port DEMO_STRIPE_CHECKOUT_PORT 8634)/health" "ok"
 }
 
 expect_page() { # $1 label, $2 page (fetch output), $3 HTTP code, $4 ad slots, then +TEXT (must contain) or -TEXT (must not)
@@ -433,6 +462,8 @@ credentials() {
     echo "  admin        admin / $(cat "$secrets/evo_admin_password")"
     echo "  manager      manager / $(cat "$secrets/manager_password")   (role Membership manager: content, readers and their groups)"
     echo "Terminal       $site/term/   term / $(cat "$secrets/term_password")"
+    echo "Store          $site/store/   (demo readers pay test orders on the Stripe Checkout mock, card 4242)"
+    echo "Stripe mock    http://localhost:$(port DEMO_STRIPE_CHECKOUT_PORT 8634)/"
     echo "Mailpit        http://localhost:$(port DEMO_MAILPIT_PORT 8635)/"
     echo "MCP Inspector  http://localhost:$(port DEMO_INSPECTOR_PORT 8636)/?MCP_INSPECTOR_API_TOKEN=$(cat "$secrets/inspector_token")"
     echo "eMCP endpoint  $site/mcp/content   (Authorization: Bearer <token>)"
@@ -446,7 +477,7 @@ up() {
     # shellcheck disable=SC2046
     check_ports $(stand_ports)
     if [ "$PACKAGES" = github ]; then github_token; fi
-    compose build evo inspector
+    compose build evo stripe-checkout inspector
     compose up -d --no-build --wait --wait-timeout 900
     seed seed
     verify
@@ -481,6 +512,9 @@ case "${1:-help}" in
         [ $# -eq 3 ] || die "usage: bin/demo.sh tier EMAIL free|silver|gold"
         seed tier "$2" "$3"
         ;;
+    order | status | refund)
+        seed "$@"
+        ;;
     pin)
         github_token
         "$docker" run --rm -e GITHUB_TOKEN -v "$(host_path "$root/docker/evo"):/w" -w /w php:8.4-cli-alpine \
@@ -498,7 +532,7 @@ case "${1:-help}" in
         compose "$@"
         ;;
     help | -h | --help)
-        sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'
+        sed -n '2,29p' "$0" | sed 's/^# \{0,1\}//'
         ;;
     *)
         echo "Unknown command $1; see bin/demo.sh help" >&2

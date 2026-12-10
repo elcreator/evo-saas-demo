@@ -4,7 +4,8 @@
 #   web (default)  installs Evolution CMS on MariaDB at first start, publishes and migrates the
 #                  packages, installs the Latte templates of the site, starts ttyd (/term/), runs Apache
 #   worker, seed   wait for the web container, then run their command
-# Every role writes its own DB config (the database outlives the container) and the demo settings.
+# Every role writes its own DB config (the database outlives the container), the aFina key and the
+# demo settings.
 set -euo pipefail
 
 SITE=/var/www/html
@@ -16,6 +17,11 @@ SHARE=/usr/local/share/evo-demo
 
 log() { printf '[evo %s] %s\n' "$ROLE" "$*" >&2; }
 secret() { tr -d '\r\n' < "$1"; }
+# put FILE [MODE]: stdin to FILE by atomic rename, untouched when the content is the same.
+put() {
+    local tmp; tmp="$(mktemp "$(dirname "$1")/.put.XXXXXX")" && cat > "$tmp" || return 1
+    if cmp -s "$tmp" "$1"; then rm -f "$tmp"; else chmod "${2:-0644}" "$tmp" && mv -f "$tmp" "$1"; fi
+}
 as_www() { su -s /bin/bash www-data -c "$*"; }
 artisan() { (cd "$CORE" && as_www "php artisan $*"); }
 
@@ -66,9 +72,37 @@ fi
 [ -f "$CORE/.install" ] || date +%s > "$CORE/.install"
 rm -rf "$SITE/install"
 
+# aFina's credential key (aFina README, "Secrets") as a file, so web and CLI both see it.
+secret "$AFINA_SECRET_FILE" | put "$CORE/custom/afina.secret" 0640
 settings="$CORE/custom/config/cms/settings"
 mkdir -p "$settings"
-cat > "$settings/aSocialAuth.php" <<'PHP'
+public_url="${EVO_PUBLIC_URL:-http://localhost:8631}"
+put "$settings/aFina.php" <<PHP
+<?php
+// Written by the demo entrypoint. Demo only: short delivery retries, so a refused event settles in
+// seconds instead of minutes. Stripe Checkout returns the reader to the store's thank-you page, or
+// on cancel to the order's pay page; the site URL is the published one (the CMS site_url is the
+// container's).
+return ['delivery' => ['backoff_base_seconds' => 5, 'backoff_max_seconds' => 60, 'max_attempts' => 30],
+    'scommerce' => ['enabled' => true, 'site_url' => '$public_url/',
+        'return_urls' => ['success' => '/thank-you/?order={identifier}', 'cancel' => '/pay/?order={identifier}']]];
+PHP
+put "$settings/aVoucher.php" <<PHP
+<?php
+// Written by the demo entrypoint: the gift card SKU, and the page where a reader pays the rest of an
+// order the gift card did not cover.
+\$c = require '/var/www/html/core/vendor/elcreator/avoucher/config/aVoucher.php';
+\$c['gift_cards']['skus'] = ['GIFT-25'];
+\$c['redeem']['rest_url'] = '$public_url/pay/?order={order}';
+return ['gift_cards' => \$c['gift_cards'], 'redeem' => \$c['redeem']];
+PHP
+put "$settings/demoStand.php" <<'PHP'
+<?php
+// Written by the demo entrypoint: the readers whose store orders are test orders, paid on the local
+// Stripe mock (docker/evo/demo-package TestUsers). Any other account's order is live and refused.
+return ['test_users' => ['jana.test@example.test', 'silvia.test@example.test', 'gustav.test@example.test']];
+PHP
+put "$settings/aSocialAuth.php" <<'PHP'
 <?php
 // Written by the demo entrypoint. Demo only:
 // - e-mail and password sign-in for readers, and the Free sign-up form (credentials.register; the
@@ -89,7 +123,7 @@ $c['providers']['google']['keys'] = ['id' => 'demo-client-id.apps.googleusercont
 return $c;
 PHP
 # Levels Free < Silver < Gold on the EVO groups, the teaser, the upsell pages and the house ads.
-cp "$SHARE/aPaywall.php" "$settings/aPaywall.php"
+put "$settings/aPaywall.php" < "$SHARE/aPaywall.php"
 chown -R www-data:www-data "$CORE/custom" "$CORE/storage" "$CORE/config" "$SITE/assets"
 
 rm -f "$CORE/storage/cache/env.php"
@@ -98,12 +132,18 @@ rm -f "$CORE/storage/cache/env.php"
 
 if [ "$ROLE" = web ]; then
     log "publishing package assets and migrating"
+    artisan "vendor:publish --provider='Seiger\\sCommerce\\sCommerceServiceProvider' --force" >/dev/null
+    artisan "vendor:publish --provider='Seiger\\sGallery\\sGalleryServiceProvider'" >/dev/null
+    artisan "vendor:publish --tag=stask" >/dev/null
+    artisan "vendor:publish --tag=evo-ui --force" >/dev/null
     artisan "vendor:publish --provider='EvolutionCMS\\eMCP\\eMCPServiceProvider' --tag=emcp-config" | tail -n 1
     artisan "vendor:publish --provider='EvolutionCMS\\eMCP\\eMCPServiceProvider' --tag=emcp-mcp-config" | tail -n 1
+    as_www "php $SHARE/scommerce-settings.php"
     as_www "php $SHARE/emcp-settings.php"
-    # The Latte templates of the site (aLatteX file templates) and their CSS and pictures.
+    # The Latte templates of the site (aLatteX file templates) and their CSS and pictures; sCommerce's
+    # publish above re-creates its Blade product view, which the Latte one replaces.
     mkdir -p "$SITE/views" "$SITE/assets/site"
-    cp "$SHARE"/views/*.latte "$SITE/views/"
+    cp "$SHARE"/views/*.latte "$SITE/views/" && rm -f "$SITE/views/s_commerce_product.blade.php"
     cp -R "$SHARE"/site-assets/. "$SITE/assets/site/"
     chown -R www-data:www-data "$SITE/views" "$SITE/assets/site"
     artisan "migrate --force"

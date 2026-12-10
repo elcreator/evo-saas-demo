@@ -1,0 +1,8 @@
+{* Why no payment is asked for (Store::paymentStateOf()); every state keeps data-payment-processing for the seed. *}
+{if $state === 'held'}
+    <p class="notice" data-payment-processing data-payment-state="held">Your payment was received and is being checked by the shop. You do not need to pay again; the shop will be in touch if anything is missing.</p>
+{elseif $state === 'stale'}
+    <p class="notice" data-payment-processing data-payment-state="stale">A payment for this order is still open with the payment provider and may still go through. Please check back later: another payment is offered only once that one has failed or expired.</p>
+{else}
+    <p class="notice" data-payment-processing data-payment-state="processing" data-refresh="3">The payment is on its way to the store. This page updates by itself in a few seconds.</p>
+{/if}

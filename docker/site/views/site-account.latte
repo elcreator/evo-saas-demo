@@ -1,6 +1,7 @@
 {layout 'site-base.latte'}
 {block bodyClass}page page--account{/block}
 {block topAd}{/block}
+{block head}{include 'site-store-head.latte'}{/block}
 {block content}
 {var $site = app('EvoSaasDemo\Site')}
 {var $reader = $site->reader()}
@@ -20,5 +21,15 @@
         <li>Ads: {if $site->seesAds()}shown{else}none{/if}</li>
     </ul>
     <p class="note">Tiers have no payment on this stand yet. A tier change counts on your next page view, without signing in again.</p>
+    {var $store = app('EvoSaasDemo\Store')}
+    {if $store->testMode()}<p class="notice">Your store orders are test orders on this stand, paid on the local Stripe mock.</p>{/if}
+    {* aVoucher's list carries its own heading, Your gift cards. *}
+    [!aVoucherCodes? &for=`account`!]
+    <h2>Your orders</h2>
+    {foreach $store->orders() as $order}
+        {include 'site-order.latte', order: $order}
+    {else}
+        <p>No orders yet. <a href="/store/">Browse the store</a></p>
+    {/foreach}
 {/if}
 {/block}

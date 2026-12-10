@@ -1,7 +1,8 @@
 # The stand from an empty clone, the way a newcomer runs it: bin/demo.sh up (PACKAGES=github), then
-# verify: the teaser, lock and ads per level, a level change without a new sign-in, the page cache.
-# Plus a fast job for the script, the compose file, the docs' links, the templates and the stand's
-# unit tests. Every package of this slice is public (aPaywall included): no token is needed.
+# verify: the teaser, lock and ads per level, a level change without a new sign-in, the page cache,
+# the store's demo orders. Plus a fast job for the script, the compose file, the docs' links, the
+# templates, the stand's unit tests and the Stripe Checkout mock's tests. Every package of this slice
+# is public (aPaywall, aFina, aFinaStripe and aVoucher included): no token is needed.
 name: stand
 
 on:
@@ -52,9 +53,14 @@ jobs:
       - uses: shivammathur/setup-php@v2
         with:
           php-version: "8.4"
+          extensions: curl
           tools: phpunit:11
       - name: stand package unit tests
         run: phpunit -c docker/evo/demo-package/phpunit.xml
+      - name: Stripe Checkout mock, webhook resend
+        run: php docker/stripe-checkout/tests/webhook-retry-test.php
+      - name: Stripe Checkout mock, refunds and their webhooks
+        run: php docker/stripe-checkout/tests/refunds-test.php
 
   stand:
     name: bin/demo.sh up, verify

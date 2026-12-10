@@ -1,0 +1,30 @@
+{layout 'site-base.latte'}
+{block bodyClass}page page--store{/block}
+{block head}{include 'site-store-head.latte'}{/block}
+{block content}
+{var $store = app('EvoSaasDemo\Store')}
+<header class="pagehead">
+    <p class="crumbs"><a href="/">Home</a> / {$pagetitle}</p>
+    <h1>{$pagetitle}</h1>
+    <p class="lead">Preset packs, RAW practice files and a course to keep, bought once. Prices in EUR, VAT 23 % included. Pay by card, or with a Frame &amp; Light gift card.</p>
+    {if !$store->signedIn()}
+        <p class="notice">Please <a href="/login/?return=/store/">sign in</a> to buy: the stand takes test payments from its demo readers only.</p>
+    {/if}
+</header>
+<div class="grid">
+    {foreach $store->products() as $product}
+        <article class="card card--product" data-sku="{$product['sku']}">
+            <a class="card__media" href="{$product['url']}"><img src="{$product['cover']}" alt="" width="640" height="400" loading="lazy"></a>
+            <div class="card__body">
+                <span class="badge badge--{$product['kind']}">{$product['kindLabel']}</span>
+                <h3 class="card__title"><a href="{$product['url']}">{$product['title']}</a></h3>
+                <p class="card__intro">{$product['intro']}</p>
+                <p class="price">{$product['price']}</p>
+            </div>
+        </article>
+    {else}
+        <p>Nothing for sale yet.</p>
+    {/foreach}
+</div>
+<p class="note">Silver and Gold are subscriptions, not store products: they are not sold through the cart, and a gift card does not pay them.</p>
+{/block}

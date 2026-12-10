@@ -1,0 +1,34 @@
+{layout 'site-base.latte'}
+{block bodyClass}page page--thanks{/block}
+{block topAd}{/block}
+{block head}{include 'site-store-head.latte'}{/block}
+{block content}
+{var $store = app('EvoSaasDemo\Store')}
+{var $order = $store->lastOrder()}
+{var $stage = $order ? ($store->payment($order['identifier'])['pending_stage'] ?? null) : null}
+{* Back from the payment page before the provider or the store's ledger has the payment: no second payment is offered. *}
+{var $state = $order && !$order['paid'] ? $store->paymentState($order['identifier'], true) : null}
+{if !$order}
+    <header class="pagehead"><h1>Thank you</h1></header>
+    <p>There is no order in this session. <a href="/store/">Back to the store</a></p>
+{else}
+<header class="pagehead">
+    <h1>{if $order['paid']}Thank you, your order is paid{elseif $state === 'held'}Thank you, your payment was received{elseif $state === 'stale'}Thank you, your payment is still being processed{elseif $state}Thank you, your payment is being processed{else}Thank you, your order is placed{/if}</h1>
+    <p class="lead">Order {$order['number']}.{if !$state && $stage === 'awaiting_customer'} The payment was not completed yet.{/if}</p>
+</header>
+{if $state}
+    {include 'site-payment-state.latte', state: $state}
+{elseif !$order['paid']}
+    {if $order['paymentMessage']}
+        <p class="notice notice--warn" data-payment-message>The payment could not be started: {$order['paymentMessage']}{if $order['paymentCode']} ({$order['paymentCode']}){/if}</p>
+    {/if}
+    {if $order['outstanding'] > 0}
+        <p><a class="button button--ghost" href="/pay/?order={$order['identifier']}">Pay {$order['outstandingText']}</a></p>
+    {/if}
+{/if}
+{* Gift card codes of this order (aVoucher): issued once the payment is captured; uncached, personal. *}
+[!aVoucherCodes!]
+{include 'site-order.latte', order: $order}
+<p class="note">Downloads of presets and RAW sets, and the lessons of a course bought on its own, come with a later slice of the stand.</p>
+{/if}
+{/block}
