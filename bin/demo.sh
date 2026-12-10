@@ -8,6 +8,8 @@
 #   bin/demo.sh verify      every stand URL, the teaser, lock and ads per level, a level change
 #                           without a new sign-in, the page cache, no external hosts, the MCP tools,
 #                           the store's demo orders, their payments and refunds, the mailed gift card
+#   bin/demo.sh e2e         scenarios 11, 13, 14 on the running stand: a pack's download link, a course bought
+#                           once, the refund taking both back (places and refunds test orders)
 #   bin/demo.sh credentials print the stand-local sign-ins and tokens
 #   bin/demo.sh pin         move docker/evo/sources.lock to the current head of every package
 #   bin/demo.sh down        stop the stand (volumes and secrets stay)
@@ -505,6 +507,9 @@ case "${1:-help}" in
     verify)
         verify
         ;;
+    e2e)
+        seed e2e
+        ;;
     credentials)
         credentials
         ;;
@@ -532,7 +537,7 @@ case "${1:-help}" in
         compose "$@"
         ;;
     help | -h | --help)
-        sed -n '2,29p' "$0" | sed 's/^# \{0,1\}//'
+        sed -n '2,31p' "$0" | sed 's/^# \{0,1\}//'
         ;;
     *)
         echo "Unknown command $1; see bin/demo.sh help" >&2

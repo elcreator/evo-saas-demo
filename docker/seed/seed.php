@@ -10,6 +10,7 @@
  *                         (natural keys)
  *   verify                privateweb flags, the readers' levels, apaywall:check, no aPaywall
  *                         warnings, the site settings, the MCP tokens
+ *   e2e                   scenarios 11, 13, 14: download link, course bought once, refund revokes both
  *   tier EMAIL LEVEL      give a reader a level of aPaywall's `levels` (free|silver|gold here):
  *                         \UserManager::setGroups with the reader's full group list
  *   level EMAIL           a reader's level code (verify saves it before it changes the level)
@@ -570,6 +571,18 @@ function stepTiers(): void
                 ['context' => 1]); // 1 = web
         }
     }
+    // A course bought on its own: aPaywall adds the buyer to the product's user group, which reads that course's lessons only.
+    foreach (paywallProducts() as $sku => $product) {
+        if (!isset($product['group'])) {
+            continue;
+        }
+        $group = (string) $product['group'];
+        isset($documentGroups[$group]) || fail("$sku: no course document group named \"$group\"");
+        $userGroups[$group] = (int) (db()->table('membergroup_names')->where('name', $group)->value('id')
+            ?? db()->table('membergroup_names')->insertGetId(['name' => $group]));
+        db()->table('membergroup_access')->updateOrInsert(['membergroup' => $userGroups[$group], 'documentgroup' => $documentGroups[$group]], ['context' => 1]);
+        say("Store: $sku adds its buyer to user group \"$group\", which reads only that course's lessons");
+    }
     // Saved past the manager, so the core does not derive privateweb itself: recompute it (3.5.9+), for the seed's own
     // documents only, so nothing else on the site changes its privacy.
     $seeded = array_merge(array_values($state['articles']), array_values($state['courses']), array_values($state['lessons']));
@@ -586,6 +599,27 @@ function stepTiers(): void
     }
     say('Tiers: privateweb recomputed (DocumentPrivacy::refresh) on ' . count($seeded) . ' seeded documents: '
         . db()->table('site_content')->whereIn('id', $seeded)->where('privateweb', 1)->count() . ' private');
+}
+
+/** aPaywall's `products` as the stand installs them (the entrypoint copies the settings into core/custom). */
+function paywallProducts(): array
+{
+    $settings = require '/var/www/html/core/custom/config/cms/settings/aPaywall.php';
+    return $settings['products'] ?? [];
+}
+
+/** The files of the download products, in aPaywall's download store (core/storage/app/paywall). */
+function stepDownloads(): void
+{
+    $root = '/var/www/html/core/storage/app/paywall';
+    foreach (\EvoSaasDemo\DownloadFiles::bundles(paywallProducts()) as $path => $zip) {
+        $file = "$root/$path";
+        is_dir(dirname($file)) || mkdir(dirname($file), 0775, true);
+        file_put_contents($file, $zip);
+        @chown(dirname($file), 'www-data');
+        @chown($file, 'www-data');
+        say("Store: download file $path (" . strlen($zip) . ' bytes)');
+    }
 }
 
 /** A reader or manager account: an EVO user that can sign in (verified). */
@@ -1293,8 +1327,13 @@ function storeOrder(array $spec, ?string $key = null): string
     }
     $methods = paymentKeys($checkout['body']);
     $method = $methods[$spec['method']] ?? fail("payment method {$spec['method']} is not offered at checkout; offered: " . implode(', ', array_keys($methods)));
-    $r = $reader->json('/scommerce/set-order-data', ['user' => ['first_name' => $c['first_name'], 'last_name' => $c['last_name'],
-        'email' => $c['email']], 'payment' => ['method' => $method]]);
+    $data = ['user' => ['first_name' => $c['first_name'], 'last_name' => $c['last_name'], 'email' => $c['email']],
+        'payment' => ['method' => $method]];
+    // The waiver checkbox of aPaywall, required for downloads and courses (not for a gift card).
+    if (array_filter($spec['items'], static fn ($item) => (\EvoSaasDemo\Catalogue::product($item[0])['kind'] ?? '') !== 'gift')) {
+        $data['paywall_withdrawal_waiver'] = '1';
+    }
+    $r = $reader->json('/scommerce/set-order-data', $data);
     ($r['json']['success'] ?? false) || fail('set-order-data: HTTP ' . $r['status'] . ' ' . substr($r['body'], 0, 400));
     $r = $reader->json('/scommerce/process-order', []);
     $placed = $r['json'] ?? [];
@@ -1584,6 +1623,85 @@ function verifyStore(): bool
     return $ok;
 }
 
+/** The path and query of a link on the site, for a reader's browser. */
+function sitePath(string $url): string
+{
+    return (parse_url(html_entity_decode($url), PHP_URL_PATH) ?? '/') . (($q = parse_url(html_entity_decode($url), PHP_URL_QUERY)) ? "?$q" : '');
+}
+
+/** @return list<string> the signed download links of a page, as paths */
+function downloadLinks(string $html, ?string $sku = null): array
+{
+    $found = [];
+    preg_match_all('~<li class="paywall-download" data-sku="([^"]+)">(.*?)</li>~s', $html, $items, PREG_SET_ORDER);
+    foreach ($items as [, $itemSku, $body]) {
+        if ($sku !== null && strcasecmp($itemSku, $sku) !== 0) {
+            continue;
+        }
+        preg_match_all('~href="([^"]*paywall/download/[^"]+)"~', $body, $m);
+        $found = [...$found, ...array_map('sitePath', $m[1])];
+    }
+    return $found;
+}
+
+/** Scenarios 11, 13 and 14 on the running stand: downloads, a course bought on its own, and the refund taking both back. */
+function e2e(): bool
+{
+    $ok = true;
+    $line = static function (bool $good, string $what) use (&$ok): void {
+        say(($good ? '  ok    ' : '  FAIL  ') . $what);
+        $ok = $good && $ok;
+    };
+    $lesson = '/courses/night-photography/long-exposures-after-dark/';
+    $other = '/courses/portraits/window-light-portraits/';
+    $jana = reader('jana');
+    $silvia = reader('silvia');
+    $guest = static fn (string $path): int => http('GET', 'http://' . (getenv('EVO_WEB_HOST') ?: 'evo') . $path, [], null, 30)['status'];
+    $link = static function (Reader $r, string $sku, string $page) {
+        return waitFor(static function () use ($r, $sku, $page) {
+            deliverNow();
+            return downloadLinks($r->get($page)['body'], $sku)[0] ?? null;
+        }, 90, 3);
+    };
+
+    say('== Scenario 11: a pack bought once, its download');
+    $pack = inspect(storeOrder(['reader' => 'jana', 'method' => 'card', 'items' => [['PACK-GOLDEN-HOUR', 1]]]));
+    $line($pack['environment'] === 'test', "{$pack['number']} is a test order (orders.environments holds test)");
+    $url = $link($jana, 'PACK-GOLDEN-HOUR', '/thank-you/');
+    $line($url !== null, 'the thank-you page offers the download link');
+    $file = $url !== null ? $jana->get($url) : ['status' => 0, 'body' => ''];
+    $line($file['status'] === 200 && str_starts_with($file['body'], 'PK'), "the buyer gets the file (HTTP {$file['status']}, a zip)");
+    $line($url !== null && $silvia->get($url)['status'] === 403 && $guest($url) === 403, 'another reader and a visitor with the link get 403');
+    $line(downloadLinks($jana->get('/account/')['body'], 'PACK-GOLDEN-HOUR') !== [], 'the account lists the download');
+
+    say('== Scenario 13: a course bought once, for a Free reader');
+    $line($jana->get($lesson)['status'] === 401 && $jana->get($other)['status'] === 401, 'before: both courses are closed to Jana (Free)');
+    $course = inspect(storeOrder(['reader' => 'jana', 'method' => 'card', 'items' => [['COURSE-NIGHT', 1]]]));
+    $open = waitFor(static function () use ($jana, $lesson) {
+        deliverNow();
+        return $jana->get($lesson)['status'] === 200 ? true : null;
+    }, 90, 3);
+    $line($open === true, "after {$course['number']}: the lessons of Night photography are open");
+    $line($jana->get($other)['status'] === 401, 'the lessons of the other course stay closed');
+
+    say('== Scenario 14: refunds of one-off purchases');
+    $film = inspect(storeOrder(['reader' => 'silvia', 'method' => 'card', 'items' => [['PACK-FILM-MONO', 1]]]));
+    $filmUrl = $link($silvia, 'PACK-FILM-MONO', '/thank-you/');
+    $line($filmUrl !== null && $silvia->get($filmUrl)['status'] === 200, "{$film['number']}: the link works before the refund");
+    managerRefund($film, 'rest', 'requested_by_customer', false);
+    $line(waitFor(static function () use ($silvia, $filmUrl) {
+        deliverNow();
+        return $filmUrl !== null && $silvia->get($filmUrl)['status'] === 403 ? true : null;
+    }, 90, 3) === true && downloadLinks($silvia->get('/account/')['body'], 'PACK-FILM-MONO') === [], 'after the refund the same link answers 403 and the account no longer lists it');
+    managerRefund($course, 'rest', 'requested_by_customer', false);
+    $line(waitFor(static function () use ($jana, $lesson) {
+        deliverNow();
+        return $jana->get($lesson)['status'] === 401 ? true : null;
+    }, 90, 3) === true, "after refunding {$course['number']} the course is closed again");
+    $line($jana->get($url ?? '/')['status'] === 200, 'the pack of the other order stays downloadable');
+    return $ok;
+}
+
 function parseOrderOptions(array $args): array
 {
     $spec = ['reader' => 'jana', 'method' => 'card', 'items' => [['PACK-GOLDEN-HOUR', 1]]];
@@ -1632,6 +1750,7 @@ if ($action === 'step') {
     match ($argv[2] ?? '') {
         'site' => stepSite(),
         'tiers' => stepTiers(),
+        'downloads' => stepDownloads(),
         'users' => stepUsers(),
         'tokens' => stepTokens(),
         'tier' => stepTier($args[0], $args[1]),
@@ -1663,6 +1782,7 @@ switch ($action) {
     case 'seed':
         step('site');
         step('tiers');
+        step('downloads');
         step('users');
         step('tokens');
         inspectorCatalogue();
@@ -1709,6 +1829,11 @@ switch ($action) {
         verifyStore() || fail('a store check failed; see above (bin/demo.sh seed places missing demo orders)');
         exit(0);
 
+    case 'e2e':
+        // The same stand and readers as `seed`; the course order is refunded again, so verify still sees Jana locked.
+        e2e() || fail('an e2e check failed; see above');
+        exit(0);
+
     case 'order':
         $number = storeOrder(parseOrderOptions(array_slice($argv, 2)), nextKey());
         report(inspect($number));
@@ -1752,4 +1877,4 @@ switch ($action) {
         exit(0);
 }
 
-fail('usage: seed.php seed|verify|tier|level|tokens|page-id|clear-cache|order|status|refund');
+fail('usage: seed.php seed|verify|e2e|tier|level|tokens|page-id|clear-cache|order|status|refund');

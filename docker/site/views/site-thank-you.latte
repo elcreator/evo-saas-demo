@@ -29,6 +29,10 @@
 {* Gift card codes of this order (aVoucher): issued once the payment is captured; uncached, personal. *}
 [!aVoucherCodes!]
 {include 'site-order.latte', order: $order}
-<p class="note">Downloads of presets and RAW sets, and the lessons of a course bought on its own, come with a later slice of the stand.</p>
+{if $order['paid']}
+    {* Files of this order (aPaywall), uncached, with fresh signed links. A course opens its lessons at once instead. *}
+    <h2>Your downloads</h2>
+    [!aPaywallDownloads? &order=`{$order['id']}`!]
+{/if}
 {/if}
 {/block}
