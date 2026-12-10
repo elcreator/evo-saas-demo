@@ -978,6 +978,21 @@ function stepProducts(): void
             'published' => (int) $p->published === 1, 'price' => money($p->price_regular)])->all()) . PHP_EOL;
 }
 
+/**
+ * Frees the gift card holds an earlier, interrupted run left when it placed ORDER: its browser session is
+ * gone, so the card would stay blocked until the hold expires (30 minutes). Holds are taken at checkout,
+ * so only unpaid holds from the minutes before the order count. Prints how many as JSON.
+ */
+function stepReleaseHolds(string $ref): void
+{
+    $order = findOrder($ref) ?? fail("unknown order $ref");
+    $placed = \Illuminate\Support\Carbon::parse($order->created_at);
+    $uuids = db()->table('avoucher_redemptions')->where('status', \Elcreator\aVoucher\Redemption\GiftCardBalance::HELD)->whereNull('order_local_id')
+        ->whereBetween('created_at', [$placed->copy()->subMinutes(10), $placed->copy()->addSecond()])->pluck('uuid');
+    $balance = app(\Elcreator\aVoucher\Redemption\GiftCardBalance::class);
+    echo json_encode($uuids->filter(static fn ($uuid) => $balance->release((string) $uuid))->count()) . PHP_EOL;
+}
+
 /** Everything about one order, as JSON for the orchestrator. ORDER is the number (LENS-1001), an id or an identifier. */
 function stepInspect(string $ref): void
 {
@@ -1391,6 +1406,7 @@ function resumeOrder(string $key, array $spec): void
         // form on the pay page, which posts it with the order to sCommerce's pay link of the gift card.
         $code = $spec['giftcard'] === 'latest' ? (array_key_first(mailedCodes(READERS[$spec['reader']]['email'])) ?? fail('no gift card code in Mailpit'))
             : $spec['giftcard'];
+        say('  store: gift card holds of the interrupted run released: ' . (int) stepJson('release-holds', $i['identifier']));
         preg_match('~<form method="post" action="([^"]+)" class="avoucher-giftcard-pay".*?name="order" value="([^"]+)"~s', $pay['body'], $f)
             || fail('the pay page offers no gift card');
         $r = $reader->form((string) parse_url(html_entity_decode($f[1]), PHP_URL_PATH), ['order' => html_entity_decode($f[2]), 'giftcard_code' => $code]);
@@ -1617,6 +1633,7 @@ if ($action === 'step') {
         'permissions' => stepPermissions(),
         'products' => stepProducts(),
         'inspect' => stepInspect($args[0]),
+        'release-holds' => stepReleaseHolds($args[0]),
         default => fail('unknown step ' . ($argv[2] ?? '')),
     };
     exit(0);
