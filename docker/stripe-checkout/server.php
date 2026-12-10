@@ -181,8 +181,7 @@ function pay(string $mock, array $session, string $action): void
         [$pmStatus, $pm] = http('POST', "$mock/v1/payment_methods", [$key], http_build_query($form));
         $pmId = (string) (json_decode($pm, true)['id'] ?? '');
         [$piStatus, $pi] = $pmStatus === 200 && $pmId !== '' ? http('POST', "$mock/v1/payment_intents", [$key], http_build_query([
-            'amount' => $session['amount_total'], 'currency' => $session['currency'], 'payment_method' => $pmId, 'confirm' => 'true',
-            'payment_method_types' => [$sepa ? 'sepa_debit' : 'card']])) : [$pmStatus, ''];
+            'amount' => $session['amount_total'], 'currency' => $session['currency'], 'payment_method' => $pmId, 'confirm' => 'true'])) : [$pmStatus, ''];
         $piId = (string) (json_decode($pi, true)['id'] ?? '');
         if ($piStatus !== 200 || $piId === '') {
             // No payment at the provider: the session stays open and the shop hears nothing.
