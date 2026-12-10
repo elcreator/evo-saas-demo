@@ -174,7 +174,7 @@ function pay(string $mock, array $session, string $action): void
     if (isset($lock) && $session['status'] !== 'open') {
         flock($lock, LOCK_UN);
     } elseif (isset($lock)) {
-        $key = 'Authorization: Bearer ' . (getenv('STRIPE_MOCK_KEY') ?: 'sk_test_local_mock');
+        $key = 'Authorization: Bearer ' . (getenv('STRIPE_MOCK_KEY') ?: 'sk_test_localmock');
         $form = $sepa
             ? ['type' => 'sepa_debit', 'sepa_debit' => ['iban' => 'DE89370400440532013000'], 'billing_details' => ['name' => 'Demo customer', 'email' => 'customer@example.test']]
             : ['type' => 'card', 'card' => ['number' => '4242424242424242', 'exp_month' => 12, 'exp_year' => (int) date('Y') + 2, 'cvc' => '123']];
