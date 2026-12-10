@@ -17,6 +17,11 @@ SHARE=/usr/local/share/evo-demo
 
 log() { printf '[evo %s] %s\n' "$ROLE" "$*" >&2; }
 secret() { tr -d '\r\n' < "$1"; }
+# put FILE [MODE]: stdin to FILE by atomic rename, untouched when the content is the same.
+put() {
+    local tmp; tmp="$(mktemp "$(dirname "$1")/.put.XXXXXX")" && cat > "$tmp" || return 1
+    if cmp -s "$tmp" "$1"; then rm -f "$tmp"; else chmod "${2:-0644}" "$tmp" && mv -f "$tmp" "$1"; fi
+}
 as_www() { su -s /bin/bash www-data -c "$*"; }
 artisan() { (cd "$CORE" && as_www "php artisan $*"); }
 
@@ -68,12 +73,11 @@ fi
 rm -rf "$SITE/install"
 
 # aFina's credential key (aFina README, "Secrets") as a file, so web and CLI both see it.
-secret "$AFINA_SECRET_FILE" > "$CORE/custom/afina.secret"
-chmod 0640 "$CORE/custom/afina.secret"
+secret "$AFINA_SECRET_FILE" | put "$CORE/custom/afina.secret" 0640
 settings="$CORE/custom/config/cms/settings"
 mkdir -p "$settings"
 public_url="${EVO_PUBLIC_URL:-http://localhost:8631}"
-cat > "$settings/aFina.php" <<PHP
+put "$settings/aFina.php" <<PHP
 <?php
 // Written by the demo entrypoint. Demo only: short delivery retries, so a refused event settles in
 // seconds instead of minutes. Stripe Checkout returns the reader to the store's thank-you page, or
@@ -83,7 +87,7 @@ return ['delivery' => ['backoff_base_seconds' => 5, 'backoff_max_seconds' => 60,
     'scommerce' => ['enabled' => true, 'site_url' => '$public_url/',
         'return_urls' => ['success' => '/thank-you/?order={identifier}', 'cancel' => '/pay/?order={identifier}']]];
 PHP
-cat > "$settings/aVoucher.php" <<PHP
+put "$settings/aVoucher.php" <<PHP
 <?php
 // Written by the demo entrypoint: the gift card SKU, and the page where a reader pays the rest of an
 // order the gift card did not cover.
@@ -92,13 +96,13 @@ cat > "$settings/aVoucher.php" <<PHP
 \$c['redeem']['rest_url'] = '$public_url/pay/?order={order}';
 return ['gift_cards' => \$c['gift_cards'], 'redeem' => \$c['redeem']];
 PHP
-cat > "$settings/demoStand.php" <<'PHP'
+put "$settings/demoStand.php" <<'PHP'
 <?php
 // Written by the demo entrypoint: the readers whose store orders are test orders, paid on the local
 // Stripe mock (docker/evo/demo-package TestUsers). Any other account's order is live and refused.
 return ['test_users' => ['jana.test@example.test', 'silvia.test@example.test', 'gustav.test@example.test']];
 PHP
-cat > "$settings/aSocialAuth.php" <<'PHP'
+put "$settings/aSocialAuth.php" <<'PHP'
 <?php
 // Written by the demo entrypoint. Demo only:
 // - e-mail and password sign-in for readers, and the Free sign-up form (credentials.register; the
@@ -119,7 +123,7 @@ $c['providers']['google']['keys'] = ['id' => 'demo-client-id.apps.googleusercont
 return $c;
 PHP
 # Levels Free < Silver < Gold on the EVO groups, the teaser, the upsell pages and the house ads.
-cp "$SHARE/aPaywall.php" "$settings/aPaywall.php"
+put "$settings/aPaywall.php" < "$SHARE/aPaywall.php"
 chown -R www-data:www-data "$CORE/custom" "$CORE/storage" "$CORE/config" "$SITE/assets"
 
 rm -f "$CORE/storage/cache/env.php"

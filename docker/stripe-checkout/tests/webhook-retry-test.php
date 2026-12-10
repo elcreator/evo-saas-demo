@@ -55,4 +55,24 @@ $types = array_column(hooks(), 'type');
 check($types === ['checkout.session.completed', 'checkout.session.completed', 'checkout.session.async_payment_succeeded',
     'checkout.session.async_payment_succeeded'], 'events in order: ' . implode(', ', $types));
 
+if (PHP_OS_FAMILY !== 'Windows') {
+    echo "Two simultaneous Pay submits of one session:\n";
+    forgetHooks();
+    session('cs_double', false);
+    aFinaAnswers(200, 0.5);
+    $multi = curl_multi_init();
+    $handles = [];
+    for ($i = 0; $i < 2; $i++) {
+        $ch = curl_init("http://127.0.0.1:$mockPort/pay/cs_double");
+        curl_setopt_array($ch, [CURLOPT_POST => true, CURLOPT_POSTFIELDS => 'action=pay', CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 20]);
+        curl_multi_add_handle($multi, $ch);
+        $handles[] = $ch;
+    }
+    do {
+        curl_multi_exec($multi, $running);
+        $running && curl_multi_select($multi);
+    } while ($running);
+    check(count(hooks()) === 1, 'one webhook, not one per submit (' . count(hooks()) . ')');
+}
+
 finish();

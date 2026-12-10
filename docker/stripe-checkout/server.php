@@ -165,6 +165,14 @@ function pay(string $mock, array $session, string $action): void
         return;
     }
     if ($session['status'] === 'open' && $action === 'pay') {
+        // Two submits of one session: the first creates the intent and saves; the second sees it complete.
+        $lock = fopen(STORE . "/{$session['id']}.pay.lock", 'c');
+        flock($lock, LOCK_EX);
+        $session = load($session['id']) ?? $session;
+    }
+    if (isset($lock) && $session['status'] !== 'open') {
+        flock($lock, LOCK_UN);
+    } elseif (isset($lock)) {
         $key = 'Authorization: Bearer ' . (getenv('STRIPE_MOCK_KEY') ?: 'sk_test_local_mock');
         $form = $sepa
             ? ['type' => 'sepa_debit', 'sepa_debit' => ['iban' => 'DE89370400440532013000'], 'billing_details' => ['name' => 'Demo customer', 'email' => 'customer@example.test']]
@@ -176,6 +184,8 @@ function pay(string $mock, array $session, string $action): void
         $session['payment_intent'] = (string) (json_decode($pi, true)['id'] ?? 'pi_local_' . bin2hex(random_bytes(8)));
         $session['status'] = 'complete';
         $session['payment_status'] = $sepa ? 'unpaid' : 'paid';
+        save($session);
+        flock($lock, LOCK_UN);
         $result = post($session, sessionEvent('checkout.session.completed', $session));
         $result['status'] === 200 && !$sepa ? redirect($session['success_url']) : page($session, $result);
         return;
