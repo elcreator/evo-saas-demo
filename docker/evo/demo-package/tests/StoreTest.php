@@ -91,6 +91,25 @@ final class StoreTest extends TestCase
         self::assertNull(Store::paymentStateOf([], 1000, true), 'no payment yet');
     }
 
+    /** Review: a cancelled card checkout left the order unpayable; it stays open at Stripe and the pay page continues it. */
+    public function testACancelledCheckoutIsContinuedWithTheSamePayMethod(): void
+    {
+        $card = ['key' => 'afina_ef55d9be-a36f-4332-a932-eb31757159d2_card', 'title' => 'Card'];
+        $sepa = ['key' => 'afina_ef55d9be-a36f-4332-a932-eb31757159d2_sepa_debit', 'title' => 'SEPA'];
+        $open = ['status' => 'pending', 'stage' => 'awaiting_customer', 'method' => 'card', 'amount' => 900, 'remote' => 'cs_test_1'];
+        $failed = ['status' => 'failed', 'stage' => null, 'method' => 'card', 'amount' => 900, 'remote' => 'cs_test_0'];
+
+        self::assertSame($card, Store::resumableOf([$failed, $open], 900, [$sepa, $card]));
+        self::assertNull(Store::resumableOf([$open], 500, [$card]), 'another amount would open a second session');
+        self::assertNull(Store::resumableOf([$open, ['remote' => 'cs_test_2'] + $open], 900, [$card]), 'two open sessions');
+        self::assertNull(Store::resumableOf([['stage' => 'processing'] + $open], 900, [$card]), 'paid, the money is on its way');
+        self::assertNull(Store::resumableOf([['status' => 'unknown'] + $open], 900, [$card]), 'not known to be open');
+        self::assertNull(Store::resumableOf([['remote' => 'pi_1'] + $open], 900, [$card]), 'not a Checkout session');
+        self::assertNull(Store::resumableOf([$open], 900, [$sepa]), 'its method is not offered');
+        self::assertNull(Store::resumableOf([$open], 900, [$card, ['key' => 'afina_00000000-0000-0000-0000-000000000000_card']]), 'two card methods');
+        self::assertNull(Store::resumableOf([$failed], 900, [$card]), 'nothing open: the usual buttons');
+    }
+
     public function testOnlyAVouchersGiftCardMethodIsLeftToItsOwnForm(): void
     {
         self::assertTrue(Store::isGiftCard(['name' => 'giftcard', 'key' => 'giftcard']));

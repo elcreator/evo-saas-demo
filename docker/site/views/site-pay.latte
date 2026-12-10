@@ -14,7 +14,19 @@
     {include 'site-order.latte', order: $order}
 {elseif $state !== null}
     {* An earlier payment may still take the money: asking again could charge twice. *}
-    {include 'site-payment-state.latte', state: $state}
+    {var $resume = $state === 'stale' ? $store->resumePayment($order) : null}
+    {if $resume}
+        {* A cancelled checkout stays open at Stripe: back to the same session, no gift card (it would change the amount and open another). *}
+        <p class="notice" data-payment-processing data-payment-state="stale" data-payment-resume>You left the payment page before paying. Your payment of {$order['outstandingText']} is still open: continue it to pay order {$order['number']}.</p>
+        <div class="paylist" data-pay data-order="{$order['identifier']}" data-thanks="/thank-you/?order={$order['identifier']}">
+            <button type="button" class="method method--button {$resume['css_class'] ?? ''}" data-pay-method="{$resume['key']}">
+                <span class="method__text"><strong>Continue payment</strong><small>{$resume['title']}</small></span>
+            </button>
+        </div>
+        <p class="form-error" data-error hidden></p>
+    {else}
+        {include 'site-payment-state.latte', state: $state}
+    {/if}
     {include 'site-order.latte', order: $order}
 {else}
     {var $answer = $store->payResponse()}

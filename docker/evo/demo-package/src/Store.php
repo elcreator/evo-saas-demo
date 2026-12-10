@@ -234,8 +234,7 @@ final class Store
         if ($order === null) {
             return null;
         }
-        $payments = DB::table('afina_payments')->where('commerce_source', 'scommerce')->where('order_local_id', (string) $order->id)
-            ->get(['uuid', 'status', 'pending_stage', 'created_at', 'updated_at']);
+        $payments = $this->afinaPayments((int) $order->id);
         $events = $payments->isEmpty() ? collect() : DB::table('afina_events')->where('event_type', 'PaymentCaptured')
             ->whereIn('source_entity_id', $payments->pluck('uuid')->all())->pluck('source_entity_id', 'event_id');
         $ledger = [];
@@ -257,6 +256,50 @@ final class Store
         })->all();
 
         return self::paymentStateOf($rows, $now, $returned);
+    }
+
+    private function afinaPayments(int $orderId): \Illuminate\Support\Collection
+    {
+        return DB::table('afina_payments')->where('commerce_source', 'scommerce')->where('order_local_id', (string) $orderId)
+            ->get(['uuid', 'status', 'pending_stage', 'created_at', 'updated_at', 'method_code', 'amount_minor', 'remote_payment_id']);
+    }
+
+    /**
+     * The pay method that sends the reader back to the checkout they left (cancelled) on the pay page, or null.
+     * Asked again with the same order, method and amount, aFina answers with the same payment and its
+     * Checkout URL: no second payment, so nothing could be charged twice.
+     *
+     * @param array{id: int, outstanding: float|int} $order
+     * @return ?array<string, mixed> one of payMethods()
+     */
+    public function resumePayment(array $order): ?array
+    {
+        $rows = $this->afinaPayments((int) $order['id'])->map(static fn ($p) => ['status' => (string) $p->status,
+            'stage' => $p->pending_stage, 'method' => (string) $p->method_code, 'amount' => (int) $p->amount_minor,
+            'remote' => (string) $p->remote_payment_id])->all();
+
+        return self::resumableOf($rows, (int) round($order['outstanding'] * 100), $this->payMethods());
+    }
+
+    /**
+     * @param list<array{status: string, stage: ?string, method: string, amount: int, remote: string}> $payments
+     * @param list<array<string, mixed>> $methods payMethods()
+     * @return ?array<string, mixed> the only aFina pay method of the one open Checkout session, when its amount is
+     *         what is due now (another amount would open a second session while the first can still be paid)
+     */
+    public static function resumableOf(array $payments, int $dueMinor, array $methods): ?array
+    {
+        $open = array_values(array_filter($payments, static fn ($p) => in_array($p['status'], self::OPEN, true)));
+        $p = count($open) === 1 ? $open[0] : null;
+        if ($p === null || $p['status'] !== 'pending' || $p['stage'] !== 'awaiting_customer'
+            || !str_starts_with($p['remote'], 'cs_') || $p['amount'] !== $dueMinor || $p['method'] === '') {
+            return null;
+        }
+        // aFina's sCommerce keys: `afina_<connection public id>_<method code>` (CheckoutPayments::parse()).
+        $same = array_values(array_filter($methods, static fn ($m) => preg_match('/^afina_[0-9a-f-]{36}_([a-z][a-z0-9_]{0,31})$/D',
+            (string) ($m['key'] ?? ''), $k) === 1 && $k[1] === $p['method']));
+
+        return count($same) === 1 ? $same[0] : null;
     }
 
     /** aFina payment statuses that are not final yet. */
