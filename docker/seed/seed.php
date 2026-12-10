@@ -1562,8 +1562,10 @@ function verifyStore(): bool
             continue;
         }
         $methods = array_column($i['afina'], 'method');
-        $paid = (float) $i['captured'] === (float) $i['total'];
-        $line($i['environment'] === 'test' && $paid && ($key === 'refund' || (float) $i['outstanding'] <= 0)
+        // Refunds (the refund order, or `bin/demo.sh refund`) count as outstanding in sCommerce's balance, not here.
+        $statuses = array_column($i['afina'], 'status');
+        $paid = minor($i['captured']) === minor($i['total']) && $statuses !== [] && array_diff($statuses, ['captured', 'failed']) === [];
+        $line($i['environment'] === 'test' && $paid
             && $methods === $spec['expect']['methods'] && $i['giftcards'] === $spec['expect']['giftcards']
             && !array_filter($i['deliveries'], static fn ($d) => $d['status'] !== 'succeeded'),
             "$key: {$i['number']} {$i['total']} EUR (" . implode(', ', array_map(static fn ($l) => $l['sku'], $i['lines'])) . '), test order, paid by '
