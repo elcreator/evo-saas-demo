@@ -225,7 +225,8 @@ final class Store
     /**
      * Whether the page may ask for another payment of the order (null) or why not, see paymentStateOf().
      * $returned: the reader came back from the payment page as paid (the thank-you page), so a recent
-     * checkout still open at the provider counts too; the pay page, where a cancelled checkout lands, skips it.
+     * checkout still open at the provider refreshes the page; on the pay page, where a cancelled checkout
+     * lands, it waits without refreshing until the provider settles it.
      */
     public function paymentState(string $identifier, bool $returned): ?string
     {
@@ -282,7 +283,8 @@ final class Store
      * @param list<array{status: string, stage: ?string, at: int, ledger: list<string>}> $payments the order's aFina
      *        payments (at: last change, Unix time; ledger: statuses of the store ledger's deliveries of its captures)
      * @return ?string null: another payment may be offered; 'processing': on its way, the page refreshes;
-     *         'held': captured but not booked by the store's ledger, the shop has to check it
+     *         'held': captured but not booked by the store's ledger, the shop has to check it;
+     *         'stale': still open at the provider after the wait, it may still take the money (only a failed one is final)
      */
     public static function paymentStateOf(array $payments, int $now, bool $returned): ?string
     {
@@ -302,10 +304,12 @@ final class Store
                 $state ??= 'processing'; // finished by the reader, the money is not there yet (e.g. SEPA)
             } elseif (in_array($p['status'], self::OPEN, true) && $recent && ($returned || $p['stage'] !== 'awaiting_customer')) {
                 $state ??= 'processing';
+            } elseif (in_array($p['status'], self::OPEN, true)) {
+                $stale = true;
             }
         }
 
-        return $state;
+        return $state ?? (isset($stale) ? 'stale' : null);
     }
 
     /** @return list<array<string, mixed>> methods paying the rest of an order with one button (the gift card has its own form) */

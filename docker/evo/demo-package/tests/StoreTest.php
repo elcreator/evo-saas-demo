@@ -67,8 +67,20 @@ final class StoreTest extends TestCase
     {
         $open = [['status' => 'pending', 'stage' => 'awaiting_customer', 'at' => 1000, 'ledger' => []]];
         self::assertSame('processing', Store::paymentStateOf($open, 1010, true), 'returned as paid, webhook not in yet');
-        self::assertNull(Store::paymentStateOf($open, 1010, false), 'the pay page, where a cancelled checkout lands');
-        self::assertNull(Store::paymentStateOf($open, 1000 + Store::IN_FLIGHT_SECONDS, true), 'an abandoned checkout stops waiting');
+        self::assertSame('stale', Store::paymentStateOf($open, 1010, false), 'the pay page, where a cancelled checkout lands');
+        self::assertSame('stale', Store::paymentStateOf($open, 1000 + Store::IN_FLIGHT_SECONDS, true), 'it stops refreshing');
+    }
+
+    /** Review: a checkout still open after the wait may yet be paid by a late webhook: no second payment until it fails. */
+    public function testOnlyAFailedPaymentLetsTheReaderPayAgain(): void
+    {
+        foreach (['created', 'unknown', 'pending'] as $status) {
+            self::assertSame('stale', Store::paymentStateOf([['status' => $status, 'stage' => null, 'at' => 1000, 'ledger' => []]], 99999, false), $status);
+        }
+        $failedThenOpen = [['status' => 'failed', 'stage' => null, 'at' => 0, 'ledger' => []],
+            ['status' => 'pending', 'stage' => 'awaiting_customer', 'at' => 1000, 'ledger' => []]];
+        self::assertSame('stale', Store::paymentStateOf($failedThenOpen, 99999, true));
+        self::assertNull(Store::paymentStateOf([['status' => 'failed', 'stage' => null, 'at' => 1000, 'ledger' => []]], 99999, false));
     }
 
     public function testMoneyOnItsWayBlocksAnotherPaymentAndAFailureDoesNot(): void
@@ -104,7 +116,7 @@ final class StoreTest extends TestCase
         self::assertSame('processing', Store::paymentStateOf([['status' => 'pending', 'stage' => 'awaiting_customer', 'at' => $at, 'ledger' => []]], 1180, true));
         self::assertSame(1180, Store::returnedAt($session, 'p1', 1000, 1250), 'a reload keeps the first return');
         $at = Store::returnedAt($session, 'p1', 1000, 1180 + Store::IN_FLIGHT_SECONDS);
-        self::assertNull(Store::paymentStateOf([['status' => 'pending', 'stage' => 'awaiting_customer', 'at' => $at, 'ledger' => []]], 1180 + Store::IN_FLIGHT_SECONDS, true));
+        self::assertSame('stale', Store::paymentStateOf([['status' => 'pending', 'stage' => 'awaiting_customer', 'at' => $at, 'ledger' => []]], 1180 + Store::IN_FLIGHT_SECONDS, true));
         self::assertSame(1300, Store::returnedAt($session, 'p1', 1300, 1310), 'a later change of the payment counts');
     }
 }

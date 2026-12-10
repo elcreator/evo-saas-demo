@@ -13,7 +13,7 @@
     <p>There is no order in this session. <a href="/store/">Back to the store</a></p>
 {else}
 <header class="pagehead">
-    <h1>{if $order['paid']}Thank you, your order is paid{elseif $state === 'held'}Thank you, your payment was received{elseif $state}Thank you, your payment is being processed{else}Thank you, your order is placed{/if}</h1>
+    <h1>{if $order['paid']}Thank you, your order is paid{elseif $state === 'held'}Thank you, your payment was received{elseif $state === 'stale'}Thank you, your payment is still being processed{elseif $state}Thank you, your payment is being processed{else}Thank you, your order is placed{/if}</h1>
     <p class="lead">Order {$order['number']}.{if !$state && $stage === 'awaiting_customer'} The payment was not completed yet.{/if}</p>
 </header>
 {if $state}

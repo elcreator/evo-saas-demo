@@ -49,7 +49,9 @@ store's ledger has the payment, the page says *Thank you, your payment is being 
 reloads itself every few seconds; it offers no second payment while a payment of the order is on
 its way (an aFina payment not final yet, or a delivery of its capture still pending). A captured
 payment the store's ledger never booked (its delivery is dead) says *Thank you, your payment was
-received*: the shop checks it, and neither page offers another payment.
+received*: the shop checks it, and neither page offers another payment. A payment still open at
+Stripe after two minutes (or a checkout the reader cancelled) stops the reloading and asks to check
+back later: another payment is offered only once aFina has it as failed (or expired).
 
 The seed placed `LENS-1001` the same way, through the site like a browser;
 `bin/demo.sh order --items PACK-GOLDEN-HOUR:1` places another one:

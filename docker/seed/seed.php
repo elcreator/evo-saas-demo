@@ -1394,9 +1394,19 @@ function resumeOrder(string $key, array $spec): void
     say("Order $key {$i['number']} was not completed by an earlier run: resuming (captured {$i['captured']} of {$i['total']} EUR)");
     $reader = reader($spec['reader']);
     // A payment the earlier run left on its way is booked first; the pay page offers nothing until then.
-    $pay = waitFor(static function () use ($reader, $i) {
+    $finished = false;
+    $pay = waitFor(static function () use ($reader, $i, &$finished) {
         deliverNow();
         $page = $reader->get('/pay/?order=' . rawurlencode($i['identifier']));
+        $state = preg_match('~data-payment-state="(\w+)"~', $page['body'], $m) ? $m[1] : '';
+        $state === 'held' && fail("order {$i['number']}: a captured payment is not in the ledger: " . json_encode(inspect($i['identifier'])));
+        if ($state === 'stale' && !$finished) {
+            // The earlier run's Checkout session is still open: it is paid, never a second one opened.
+            $finished = true;
+            foreach (inspect($i['identifier'])['afina'] as $p) {
+                in_array($p['status'], ['created', 'unknown', 'pending'], true) && str_starts_with((string) $p['remote'], 'cs_') && mockPay($p['remote']);
+            }
+        }
         return str_contains($page['body'], 'data-payment-processing') ? null : $page;
     }, 60) ?? fail("order {$i['number']}: a payment stays on its way: " . json_encode(inspect($i['identifier'])));
     $methods = payMethodKeys($pay['body']);
