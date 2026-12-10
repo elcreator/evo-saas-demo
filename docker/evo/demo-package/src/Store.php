@@ -159,9 +159,9 @@ final class Store
     }
 
     /**
-     * What the reader is asked to pay: the part of the total that was never paid. sCommerce's balance
-     * (total less captured-minus-refunded) counts refunded money as due again; money the shop gave back
-     * is not asked for a second time. Without refunds both are the same.
+     * What the reader is asked to pay: the part of the total that was never paid. This is the same rule
+     * sCommerce charges by (PaymentSchedule::nextPayment, refunds not deducted): money the shop gave back
+     * is not asked for again. PaymentSummary::outstandingMinor() is a status balance, not the charge.
      */
     public static function dueMinor(int $totalMinor, int $capturedMinor): int
     {
