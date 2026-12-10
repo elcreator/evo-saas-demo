@@ -28,6 +28,8 @@
             <p class="note">Everything here is delivered online: no address is needed. Gift card codes are mailed to this address.</p>
         </fieldset>
         {include 'site-payment-methods.latte', payments: $checkout['payments']}
+        {* Waiver of the right of withdrawal for digital content (aPaywall): shown only when the cart holds a download or a course. *}
+        [!aPaywallWithdrawal!]
         <p class="form-error" data-error hidden></p>
         <button class="button button--wide" type="submit">Place order · {$cart['total']}</button>
     </form>

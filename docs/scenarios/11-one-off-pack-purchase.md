@@ -87,3 +87,13 @@ receives every `PaymentCaptured` too; for an order without a gift card it has no
   `ok    pack: LENS-1001 9.00 EUR (PACK-GOLDEN-HOUR), test order, paid by card, captured 9.00, refunded 0.00, 0 gift card(s), 2 deliveries succeeded`.
 - The course page <http://localhost:8631/courses/night-photography/> offers the course on its own
   (`COURSE-NIGHT`, 29.00); opening its lessons after such a purchase comes with a later slice.
+
+## 5. The download
+
+A pack grants a file: aPaywall's `products` list `PACK-GOLDEN-HOUR` with the zip
+`packs/golden-hour.zip` in the download store (`core/storage/app/paywall`, written by the seed). When
+the payment is captured, the paid order grants the right, and `[!aPaywallDownloads? &order=...!]`
+on the thank-you page shows **Your downloads** with a signed link (valid 30 minutes), also in
+<http://localhost:8631/account/>. The link needs the same signed-in reader: for another reader or a visitor it
+answers **403**. Because the stand's readers pay as test orders, `orders.environments` is `['live', 'test']`.
+The checkout asks for the waiver of the right of withdrawal before an order with digital content.

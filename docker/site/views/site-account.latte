@@ -25,6 +25,8 @@
     {if $store->testMode()}<p class="notice">Your store orders are test orders on this stand, paid on the local Stripe mock.</p>{/if}
     {* aVoucher's list carries its own heading, Your gift cards. *}
     [!aVoucherCodes? &for=`account`!]
+    <h2>Your downloads</h2>
+    [!aPaywallDownloads!]
     <h2>Your orders</h2>
     {foreach $store->orders() as $order}
         {include 'site-order.latte', order: $order}

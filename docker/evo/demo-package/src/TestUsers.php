@@ -12,6 +12,9 @@ use Illuminate\Support\Facades\DB;
  */
 final class TestUsers
 {
+    /** Staff-made group of the throwaway buyers of `bin/demo.sh e2e`; readers cannot join it themselves. */
+    public const E2E_GROUP = 'E2E test buyers';
+
     /** The e-mail of a trusted test reader, or null for everyone else (and for visitors). */
     public static function emailOf(int $userId): ?string
     {
@@ -19,15 +22,24 @@ final class TestUsers
             return null;
         }
         $email = DB::table('user_attributes')->where('internalKey', $userId)->value('email');
+        $e2e = DB::table('member_groups')
+            ->join('membergroup_names', 'membergroup_names.id', '=', 'member_groups.user_group')
+            ->where('member_groups.member', $userId)->where('membergroup_names.name', self::E2E_GROUP)->exists();
 
-        return self::trusted(is_string($email) ? $email : null, (array) config('cms.settings.demoStand.test_users', []));
+        return self::trusted(is_string($email) ? $email : null, (array) config('cms.settings.demoStand.test_users', []), $e2e);
     }
 
-    /** @param list<string> $trusted @return string|null the e-mail when it is on the list (case-insensitive) */
-    public static function trusted(?string $email, array $trusted): ?string
+    /**
+     * @param list<string> $trusted
+     * @return string|null the e-mail when it is on the list (case-insensitive) or the reader is an e2e buyer
+     */
+    public static function trusted(?string $email, array $trusted, bool $e2eBuyer = false): ?string
     {
+        if ($email === null || trim($email) === '') {
+            return null;
+        }
         $trusted = array_map(static fn ($e) => strtolower(trim((string) $e)), $trusted);
 
-        return $email !== null && $email !== '' && in_array(strtolower(trim($email)), $trusted, true) ? $email : null;
+        return $e2eBuyer || in_array(strtolower(trim($email)), $trusted, true) ? $email : null;
     }
 }

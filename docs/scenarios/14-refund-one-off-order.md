@@ -78,3 +78,11 @@ The Administrator role holds `scommerce_payment_refund` and `afina_refund`; the 
   `bin/demo.sh refund LENS-1001 rest` for the 7.00 EUR left; each is its own ledger row.
 - The withdrawal right of digital content (waiving it at checkout) comes with a later slice; this
   scenario is the refund mechanics only.
+
+## Downloads and courses are taken back
+
+The refund (here the full amount, from the order screen) reaches aPaywall as `PaymentRefunded`: the order's
+rights are revoked. The signed link of the order's download now answers **403** and the account no
+longer lists it; the buyer of a course ([scenario 13](13-course-bought-once.md)) leaves its user group
+and the lessons answer **401** again. A rights change of another order for the same product stays.
+`bin/demo.sh e2e` places a pack order and a course order, refunds both and checks this.

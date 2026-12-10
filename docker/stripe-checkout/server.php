@@ -174,15 +174,14 @@ function pay(string $mock, array $session, string $action): void
     if (isset($lock) && $session['status'] !== 'open') {
         flock($lock, LOCK_UN);
     } elseif (isset($lock)) {
-        $key = 'Authorization: Bearer ' . (getenv('STRIPE_MOCK_KEY') ?: 'sk_test_local_mock');
+        $key = 'Authorization: Bearer ' . (getenv('STRIPE_MOCK_KEY') ?: 'sk_test_localmock');
         $form = $sepa
             ? ['type' => 'sepa_debit', 'sepa_debit' => ['iban' => 'DE89370400440532013000'], 'billing_details' => ['name' => 'Demo customer', 'email' => 'customer@example.test']]
             : ['type' => 'card', 'card' => ['number' => '4242424242424242', 'exp_month' => 12, 'exp_year' => (int) date('Y') + 2, 'cvc' => '123']];
         [$pmStatus, $pm] = http('POST', "$mock/v1/payment_methods", [$key], http_build_query($form));
         $pmId = (string) (json_decode($pm, true)['id'] ?? '');
         [$piStatus, $pi] = $pmStatus === 200 && $pmId !== '' ? http('POST', "$mock/v1/payment_intents", [$key], http_build_query([
-            'amount' => $session['amount_total'], 'currency' => $session['currency'], 'payment_method' => $pmId, 'confirm' => 'true',
-            'payment_method_types' => [$sepa ? 'sepa_debit' : 'card']])) : [$pmStatus, ''];
+            'amount' => $session['amount_total'], 'currency' => $session['currency'], 'payment_method' => $pmId, 'confirm' => 'true'])) : [$pmStatus, ''];
         $piId = (string) (json_decode($pi, true)['id'] ?? '');
         if ($piStatus !== 200 || $piId === '') {
             // No payment at the provider: the session stays open and the shop hears nothing.

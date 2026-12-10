@@ -62,8 +62,7 @@ The stand grows in slices and uses only what the packages can do today. Tiers ha
 a tier is given by the membership manager (or `bin/demo.sh tier`), and the reader's next page view
 sees it, without signing in again. One-off purchases are here: a store with preset packs, a RAW set,
 a course and gift cards, paid by card on a local Stripe mock or with a gift card, refunded from the
-order screen. Subscriptions, downloads and the lessons of a course bought on its own come with later
-slices.
+order screen. A pack or a RAW set pays out a download link, a course bought on its own opens its lessons, and a refund takes both back (`bin/demo.sh e2e`). Subscriptions come with a later slice.
 
 ## Tiers
 
@@ -227,6 +226,7 @@ opens.
 | 3 | [A Gold course under lock, and a tier change](docs/scenarios/03-gold-course-locked.md) |
 | 4 | [An article: the teaser, then the full text](docs/scenarios/04-article-teaser.md) |
 | 11 | [A preset pack bought once, by card](docs/scenarios/11-one-off-pack-purchase.md) |
+| 13 | [A course bought once, by a Free reader](docs/scenarios/13-course-bought-once.md) |
 | 14 | [A one-off order refunded from the order screen](docs/scenarios/14-refund-one-off-order.md) |
 | 16 | [A gift card for one-off purchases](docs/scenarios/16-gift-card-for-one-off-purchases.md) |
 

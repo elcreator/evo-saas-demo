@@ -20,6 +20,14 @@ final class TestUsersTest extends TestCase
         self::assertSame('SILVIA.test@example.test', TestUsers::trusted('SILVIA.test@example.test', self::LIST));
     }
 
+    public function testAnE2eBuyerIsTrustedOnlyByTheGroup(): void
+    {
+        self::assertSame('e2e-silver-m4x9.test@example.test', TestUsers::trusted('e2e-silver-m4x9.test@example.test', [], true));
+        // A self-registered account with the same look is not trusted.
+        self::assertNull(TestUsers::trusted('e2e-silver-m4x9.test@example.test', self::LIST));
+        self::assertNull(TestUsers::trusted('', self::LIST, true));
+    }
+
     public function testAnyoneElseIsLive(): void
     {
         self::assertNull(TestUsers::trusted('new.reader@example.test', self::LIST));

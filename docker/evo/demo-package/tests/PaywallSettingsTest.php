@@ -2,6 +2,7 @@
 
 namespace EvoSaasDemo\Tests;
 
+use EvoSaasDemo\Catalogue;
 use EvoSaasDemo\Tiers;
 use PHPUnit\Framework\TestCase;
 
@@ -50,6 +51,37 @@ final class PaywallSettingsTest extends TestCase
             self::assertFileExists(self::ROOT . '/docker/site/assets/ads/' . basename($ad['image']));
             self::assertNotSame('', $ad['alt']);
         }
+    }
+
+    public function testTestOrdersGrantRights(): void
+    {
+        // The stand's readers pay on the Stripe mock as test orders (TestUsers).
+        self::assertSame(['live', 'test'], self::settings()['orders']['environments']);
+    }
+
+    public function testEveryDownloadAndCourseProductHasARight(): void
+    {
+        $products = self::settings()['products'];
+        $sellable = array_keys(array_filter(Catalogue::PRODUCTS, static fn ($p) => $p['kind'] !== 'gift'));
+        self::assertEqualsCanonicalizing($sellable, array_keys($products), 'a gift card grants no download');
+        foreach ($products as $sku => $product) {
+            self::assertTrue(isset($product['files']) xor isset($product['group']), "$sku: files or a group");
+            foreach ($product['files'] ?? [] as $path) {
+                self::assertMatchesRegularExpression('~^[a-z0-9-]+/[a-z0-9-]+\.zip$~', $path);
+            }
+        }
+        $paths = array_merge(...array_values(array_map(static fn ($p) => array_values($p['files'] ?? []), $products)));
+        self::assertSame($paths, array_values(array_unique($paths)));
+    }
+
+    public function testCourseProductGrantsTheGroupOfItsLessonsNotALevel(): void
+    {
+        $settings = self::settings();
+        $levelGroups = array_filter(array_column($settings['levels'], 'group'));
+        $sku = Catalogue::courseProduct('night-photography');
+        self::assertSame('Course: Night photography', $settings['products'][$sku]['group']);
+        self::assertNotContains($settings['products'][$sku]['group'], $levelGroups);
+        self::assertNull(Catalogue::courseProduct('portraits'), 'the other course stays closed');
     }
 
     public function testTeaserIsShorterThanAnArticle(): void

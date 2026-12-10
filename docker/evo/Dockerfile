@@ -77,7 +77,8 @@ WORKDIR /var/www/html
 COPY --from=sources /evo/ /var/www/html/
 COPY --from=sources /composer.json /var/www/html/core/custom/composer.json
 # sCommerce needs PHP ^8.4. The platform is the image's own PHP: roave/security-advisories (CMS require-dev) refuses PHP
-# releases with known advisories. The packages of core/custom/composer.json are merged in by
+# releases with known advisories. Only the two laravel/mcp advisories that emcp 0.4.0 pins are ignored.
+# The packages of core/custom/composer.json are merged in by
 # wikimedia/composer-merge-plugin. The GitHub token, when there is one, only lifts Composer's GitHub
 # download limits; it is not written anywhere.
 RUN --mount=type=secret,id=github_token,required=false \
@@ -87,6 +88,7 @@ RUN --mount=type=secret,id=github_token,required=false \
     && rm -f .git && cp ht.access .htaccess \
     && cd core \
     && composer config platform.php "$(php -r 'echo PHP_VERSION;')" \
+    && php -r '$f = "composer.json"; $j = json_decode(file_get_contents($f), true); $j["config"]["audit"]["ignore"] = array_fill_keys(["PKSA-dy2g-9q4m-kp74", "PKSA-5q4v-xk3h-245g"], "laravel/mcp 0.5.x pinned by evolution-cms/emcp 0.4.0; demo stand only, drop when emcp requires a patched laravel/mcp"); file_put_contents($f, json_encode($j, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));' \
     && composer update --no-dev --no-scripts --no-interaction --minimal-changes --with-all-dependencies \
         $(php -r 'echo implode(" ", array_keys(json_decode(file_get_contents("custom/composer.json"), true)["require"]));') \
     && composer dump-autoload -o --no-dev --no-scripts \

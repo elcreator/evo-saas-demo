@@ -22,6 +22,20 @@ return array_replace(is_file($package) ? require $package : [], [
         'paragraphs' => 1,
     ],
 
+    // The stand's checkout takes test payments of its demo readers, so their orders count too (live stays).
+    'orders' => [
+        'environments' => ['live', 'test'],
+    ],
+
+    // One-off goods by sCommerce SKU (Catalogue). The files sit in core/storage/app/paywall (seed step downloads);
+    // a course bought on its own adds the buyer to the user group that reads its lessons.
+    'products' => [
+        'PACK-GOLDEN-HOUR' => ['label' => 'Golden hour presets', 'files' => ['zip' => 'packs/golden-hour.zip']],
+        'PACK-FILM-MONO' => ['label' => 'Film mono presets', 'files' => ['zip' => 'packs/film-mono.zip']],
+        'RAW-STREET-01' => ['label' => 'Street, set 1 (RAW practice files)', 'files' => ['zip' => 'raw/street-set-1.zip']],
+        'COURSE-NIGHT' => ['label' => 'Night photography', 'group' => 'Course: Night photography'],
+    ],
+
     // The stand's sign-in page reads the page to return to from ?return=.
     'pages' => [
         'pricing' => '/pricing/',
