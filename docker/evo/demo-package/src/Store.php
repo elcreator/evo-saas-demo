@@ -238,9 +238,31 @@ final class Store
             ->whereIn('source_entity_id', $payments->pluck('uuid')->all())->pluck('event_id')->all();
         $deliveries = $events === [] ? [] : DB::table('afina_deliveries')->whereIn('event_id', $events)->pluck('status')->all();
 
-        return self::inFlight($payments->map(static fn ($p) => ['status' => (string) $p->status, 'stage' => $p->pending_stage,
-            'at' => max((int) strtotime((string) $p->created_at), (int) strtotime((string) $p->updated_at))])->all(),
-            array_map('strval', $deliveries), time(), $returned);
+        $now = time();
+        $rows = $payments->map(static function ($p) use ($returned, $now): array {
+            $at = max((int) strtotime((string) $p->created_at), (int) strtotime((string) $p->updated_at));
+            if ($returned && isset($_SESSION) && in_array((string) $p->status, self::OPEN, true)) {
+                $at = self::returnedAt($_SESSION, (string) $p->uuid, $at, $now);
+            }
+
+            return ['status' => (string) $p->status, 'stage' => $p->pending_stage, 'at' => $at];
+        })->all();
+
+        return self::inFlight($rows, array_map('strval', $deliveries), $now, $returned);
+    }
+
+    /** aFina payment statuses that are not final yet. */
+    private const OPEN = ['created', 'unknown', 'pending'];
+
+    /**
+     * When the wait for an open payment starts: its last change, or the reader's first return for it
+     * if later, so time spent on the provider's page does not use up the wait. Kept in the session.
+     */
+    public static function returnedAt(array &$session, string $uuid, int $at, int $now): int
+    {
+        $session['saasDemoReturnedAt'][$uuid] ??= $now;
+
+        return max($at, (int) $session['saasDemoReturnedAt'][$uuid]);
     }
 
     /**
@@ -254,7 +276,7 @@ final class Store
             return true;
         }
         foreach ($payments as $p) {
-            $open = in_array($p['status'], ['created', 'unknown', 'pending'], true);
+            $open = in_array($p['status'], self::OPEN, true);
             if ($p['status'] === 'pending' && $p['stage'] === 'processing') {
                 return true; // finished by the reader, the money is not there yet (e.g. SEPA)
             }

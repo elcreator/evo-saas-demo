@@ -82,4 +82,17 @@ final class StoreTest extends TestCase
         self::assertSame('No balance left', $store->payResponse()['message'] ?? null);
         self::assertNull($store->payResponse());
     }
+
+    /** Three minutes on the provider's page, back before the webhook: the wait starts at the return. */
+    public function testTheWaitStartsWhenTheReaderReturns(): void
+    {
+        $session = [];
+        $at = Store::returnedAt($session, 'p1', 1000, 1180);
+        self::assertSame(1180, $at);
+        self::assertTrue(Store::inFlight([['status' => 'pending', 'stage' => 'awaiting_customer', 'at' => $at]], [], 1180, true));
+        self::assertSame(1180, Store::returnedAt($session, 'p1', 1000, 1250), 'a reload keeps the first return');
+        $at = Store::returnedAt($session, 'p1', 1000, 1180 + Store::IN_FLIGHT_SECONDS);
+        self::assertFalse(Store::inFlight([['status' => 'pending', 'stage' => 'awaiting_customer', 'at' => $at]], [], 1180 + Store::IN_FLIGHT_SECONDS, true));
+        self::assertSame(1300, Store::returnedAt($session, 'p1', 1300, 1310), 'a later change of the payment counts');
+    }
 }
