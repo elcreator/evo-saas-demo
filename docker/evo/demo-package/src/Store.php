@@ -7,6 +7,7 @@ use Illuminate\Support\Facades\DB;
 use Seiger\sCommerce\Facades\sCart;
 use Seiger\sCommerce\Facades\sCheckout;
 use Seiger\sCommerce\Models\sOrder;
+use Seiger\sCommerce\Models\sPaymentMethod;
 use Seiger\sCommerce\Models\sProduct;
 use Seiger\sCommerce\Payment\PaymentFlow;
 use Seiger\sCommerce\Services\OrderReferenceFormatter;
@@ -265,11 +266,42 @@ final class Store
         return false;
     }
 
-    /** @return list<array<string, mixed>> methods that can pay the rest of an order (the gift card is entered at checkout) */
+    /** @return list<array<string, mixed>> methods paying the rest of an order with one button (the gift card has its own form) */
     public function payMethods(): array
     {
         return array_values(array_filter(sCheckout::getPayments(), static fn ($p) => ($p['available'] ?? true) !== false
-            && !str_contains(strtolower((string) ($p['name'] ?? '') . ' ' . ($p['key'] ?? '')), 'giftcard')));
+            && !self::isGiftCard($p)));
+    }
+
+    /** aVoucher's gift card method (`s_payment_methods` name `giftcard`): it pays with a code, never with one button. */
+    public static function isGiftCard(array $payment): bool
+    {
+        return ($payment['name'] ?? '') === 'giftcard';
+    }
+
+    /**
+     * aVoucher's form for paying what an order still owes with a gift card code (it posts to sCommerce's
+     * pay link with the order), or ''. Store orders only: tiers are subscriptions, never store orders.
+     */
+    public function giftCardForm(string $identifier): string
+    {
+        foreach (sCheckout::getPayments() as $p) {
+            $row = self::isGiftCard($p) ? sPaymentMethod::query()->find((int) ($p['id'] ?? 0)) : null;
+            if ($row !== null && class_exists((string) $row->class)) {
+                return (string) (new $row->class((string) $row->identifier))->payButton($identifier);
+            }
+        }
+
+        return '';
+    }
+
+    /** sCommerce's answer to a pay form posted without script (it redirects back here), once. */
+    public function payResponse(): ?array
+    {
+        $response = $_SESSION['payOrderResponse'] ?? null;
+        unset($_SESSION['payOrderResponse']);
+
+        return is_array($response) ? $response : null;
     }
 
     /** CSRF token of the session, for the store forms and script (uncached pages only). */

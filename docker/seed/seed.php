@@ -1387,13 +1387,15 @@ function resumeOrder(string $key, array $spec): void
     $methods = payMethodKeys($pay['body']);
     $i = inspect($i['identifier']);
     if ((float) $i['outstanding'] > 0 && $spec['method'] === 'giftcard') {
-        // A gift card is held per browser session: enter it in this one, then pay with it from the pay page.
+        // The earlier run's hold went with its browser session: the code goes in again through aVoucher's
+        // form on the pay page, which posts it with the order to sCommerce's pay link of the gift card.
         $code = $spec['giftcard'] === 'latest' ? (array_key_first(mailedCodes(READERS[$spec['reader']]['email'])) ?? fail('no gift card code in Mailpit'))
             : $spec['giftcard'];
-        $r = $reader->form('/avoucher/giftcard', ['giftcard_code' => $code]);
-        say('  store: gift card ' . mask($code) . " -> HTTP {$r['status']} " . ($r['json']['message'] ?? ''));
-        $r = $reader->json('/scommerce/pay-order/' . rawurlencode($methods['giftcard'] ?? fail('the pay page offers no gift card')), ['order' => $i['identifier']]);
-        say("  store: pay page, gift card -> HTTP {$r['status']} " . ($r['json']['message'] ?? ''));
+        preg_match('~<form method="post" action="([^"]+)" class="avoucher-giftcard-pay".*?name="order" value="([^"]+)"~s', $pay['body'], $f)
+            || fail('the pay page offers no gift card');
+        $r = $reader->form((string) parse_url(html_entity_decode($f[1]), PHP_URL_PATH), ['order' => html_entity_decode($f[2]), 'giftcard_code' => $code]);
+        say('  store: pay page, gift card ' . mask($code) . " -> HTTP {$r['status']} " . ($r['json']['message'] ?? (($r['json']['success'] ?? false) ? 'paid ' . ($r['json']['giftcard']['paid'] ?? '') . ' EUR' : '')));
+        ($r['json']['success'] ?? false) || fail('the gift card did not pay the order: ' . substr($r['body'], 0, 300));
         $i = inspect($i['identifier']);
     }
     completeOrder($spec, $i, $reader, '', $methods);

@@ -66,4 +66,20 @@ final class StoreTest extends TestCase
         self::assertFalse(Store::inFlight([['status' => 'failed', 'stage' => null, 'at' => 1000]], [], 1001, true));
         self::assertFalse(Store::inFlight([], [], 1000, true), 'no payment yet');
     }
+
+    public function testOnlyAVouchersGiftCardMethodIsLeftToItsOwnForm(): void
+    {
+        self::assertTrue(Store::isGiftCard(['name' => 'giftcard', 'key' => 'giftcard']));
+        self::assertFalse(Store::isGiftCard(['name' => 'stripe_card', 'key' => 'stripe_card']));
+        self::assertFalse(Store::isGiftCard(['key' => 'giftcard']), 'by its method name, not its key');
+    }
+
+    /** A pay form posted without script: sCommerce leaves its answer in the session for one page. */
+    public function testThePayAnswerIsShownOnce(): void
+    {
+        $_SESSION['payOrderResponse'] = ['success' => false, 'message' => 'No balance left'];
+        $store = new Store();
+        self::assertSame('No balance left', $store->payResponse()['message'] ?? null);
+        self::assertNull($store->payResponse());
+    }
 }
