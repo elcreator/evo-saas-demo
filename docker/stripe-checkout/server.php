@@ -184,15 +184,23 @@ function pay(string $mock, array $session, string $action): void
         $session['payment_intent'] = (string) (json_decode($pi, true)['id'] ?? 'pi_local_' . bin2hex(random_bytes(8)));
         $session['status'] = 'complete';
         $session['payment_status'] = $sepa ? 'unpaid' : 'paid';
+        // Saved with its event pending, so a stop before delivery leaves a resend, not a silent paid session.
+        $event = sessionEvent('checkout.session.completed', $session);
+        $session['webhook_ok'] = false;
+        $session['pending'] = $event;
         save($session);
         flock($lock, LOCK_UN);
-        $result = post($session, sessionEvent('checkout.session.completed', $session));
+        $result = post($session, $event);
         $result['status'] === 200 && !$sepa ? redirect($session['success_url']) : page($session, $result);
         return;
     }
     if ($sepa && $action === 'confirm' && $session['payment_status'] === 'unpaid' && delivered($session)) {
         $session['payment_status'] = 'paid';
-        $result = post($session, sessionEvent('checkout.session.async_payment_succeeded', $session));
+        $event = sessionEvent('checkout.session.async_payment_succeeded', $session);
+        $session['webhook_ok'] = false;
+        $session['pending'] = $event;
+        save($session);
+        $result = post($session, $event);
         $result['status'] === 200 ? redirect($session['success_url']) : page($session, $result);
         return;
     }

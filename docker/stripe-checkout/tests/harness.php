@@ -14,7 +14,7 @@ $mockPort = freePort();
 // Several workers, as in the image, so requests overlap (php -S supports them on Linux and macOS only).
 $workers = PHP_OS_FAMILY === 'Windows' ? [] : ['PHP_CLI_SERVER_WORKERS' => '4'];
 $servers = [
-    serve($stubPort, __DIR__ . '/stub.php', ['STUB_DIR' => "$work/stub"] + $workers),
+    serve($stubPort, __DIR__ . '/stub.php', ['STUB_DIR' => "$work/stub", 'STORE_DIR' => "$work/store"] + $workers),
     serve($mockPort, dirname(__DIR__) . '/server.php', ['STORE_DIR' => "$work/store", 'STRIPE_MOCK_URL' => "http://127.0.0.1:$stubPort",
         'WEBHOOK_BASE' => "http://127.0.0.1:$stubPort", 'PUBLIC_URL' => "http://127.0.0.1:$mockPort"] + $workers),
 ];
@@ -51,6 +51,13 @@ function session(string $id, bool $sepa, array $fields = []): void
         'cancel_url' => 'http://shop.test/checkout/', 'client_reference_id' => 'p1', 'metadata' => ['afina_payment_id' => 'p1'],
         'currency' => 'eur', 'amount_total' => 1290, 'name' => 'Order', 'allowed_payment_method_types' => [$sepa ? 'sepa_debit' : 'card'],
         'status' => 'open', 'payment_status' => 'unpaid', 'payment_intent' => null, 'url' => '']));
+}
+
+/** The stored session as it was while aFina received its latest webhook. */
+function storedAtDelivery(string $id): array
+{
+    global $work;
+    return json_decode((string) @file_get_contents("$work/stub/at-delivery-$id.json"), true) ?? [];
 }
 
 function stored(string $id): array

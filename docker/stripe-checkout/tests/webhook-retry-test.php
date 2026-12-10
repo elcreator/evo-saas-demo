@@ -10,6 +10,14 @@ declare(strict_types=1);
 
 require __DIR__ . '/harness.php';
 
+echo "Card, a stop during delivery:\n";
+session('cs_crash', false);
+request('POST', '/pay/cs_crash', ['action' => 'pay']);
+$seen = storedAtDelivery('cs_crash');
+check(($seen['status'] ?? '') === 'complete' && ($seen['webhook_ok'] ?? null) === false && ($seen['pending']['type'] ?? '') === 'checkout.session.completed',
+    'while the event is delivered the session is stored with it pending, so a stop then leaves a resend');
+forgetHooks();
+
 echo "Card, aFina answers 503:\n";
 session('cs_card', false);
 aFinaAnswers(503);
