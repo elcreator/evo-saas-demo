@@ -5,15 +5,16 @@
 {block content}
 {var $store = app('EvoSaasDemo\Store')}
 {var $order = $store->orderByIdentifier((string) ($_GET['order'] ?? ''))}
+{var $state = $order && $order['outstanding'] > 0 ? $store->paymentState($order['identifier'], false) : null}
 <header class="pagehead"><h1>Pay your order</h1></header>
 {if !$order}
     <p>Order not found. <a href="/store/">Back to the store</a></p>
 {elseif $order['outstanding'] <= 0}
     <p class="notice">Order {$order['number']} is paid. Nothing is due.</p>
     {include 'site-order.latte', order: $order}
-{elseif $store->paymentInFlight($order['identifier'], false)}
-    {* A payment is captured and not yet in the ledger: asking again would charge twice. *}
-    <p class="notice" data-payment-processing data-refresh="3">A payment for order {$order['number']} is on its way to the store. This page updates by itself in a few seconds.</p>
+{elseif $state !== null}
+    {* An earlier payment may still take the money: asking again could charge twice. *}
+    {include 'site-payment-state.latte', state: $state}
     {include 'site-order.latte', order: $order}
 {else}
     {var $answer = $store->payResponse()}

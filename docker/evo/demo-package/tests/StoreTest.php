@@ -44,27 +44,39 @@ final class StoreTest extends TestCase
     /** Back from the payment page: the provider has the capture, the store's ledger does not yet. */
     public function testACaptureNotYetInTheLedgerIsInFlight(): void
     {
-        $captured = [['status' => 'captured', 'stage' => null, 'at' => 1000]];
-        self::assertTrue(Store::inFlight($captured, ['queued', 'queued'], 1005, true));
-        self::assertTrue(Store::inFlight($captured, ['succeeded', 'retry'], 1005, false), 'the pay page waits too');
-        self::assertFalse(Store::inFlight($captured, ['succeeded', 'ignored'], 1005, true), 'booked');
-        self::assertFalse(Store::inFlight($captured, ['dead'], 1005, true), 'a dead delivery waits for the owner');
+        $captured = static fn (array $ledger, string $status = 'captured') => [['status' => $status, 'stage' => null, 'at' => 1000, 'ledger' => $ledger]];
+        self::assertSame('processing', Store::paymentStateOf($captured(['queued']), 1005, true));
+        self::assertSame('processing', Store::paymentStateOf($captured(['retry']), 1005, false), 'the pay page waits too');
+        self::assertSame('processing', Store::paymentStateOf($captured([]), 1005, false), 'no delivery yet');
+        self::assertNull(Store::paymentStateOf($captured(['succeeded']), 1005, true), 'booked');
+        self::assertNull(Store::paymentStateOf($captured(['ignored'], 'partially_captured'), 1005, true));
+    }
+
+    /** Review: the customer was charged but the ledger delivery died: no second payment, the shop checks it. */
+    public function testACaptureTheLedgerNeverBookedIsHeldForTheShop(): void
+    {
+        $captured = static fn (array $ledger, string $status = 'captured') => [['status' => $status, 'stage' => null, 'at' => 1000, 'ledger' => $ledger]];
+        self::assertSame('held', Store::paymentStateOf($captured(['dead']), 1005, false));
+        self::assertSame('held', Store::paymentStateOf($captured(['cancelled'], 'partially_captured'), 99999, true));
+        self::assertSame('held', Store::paymentStateOf($captured([]), 1000 + Store::IN_FLIGHT_SECONDS, false), 'never delivered');
+        $both = [['status' => 'pending', 'stage' => 'processing', 'at' => 1000, 'ledger' => []], ...$captured(['dead'])];
+        self::assertSame('held', Store::paymentStateOf($both, 1005, false), 'money held wins over money on its way');
     }
 
     public function testACheckoutStillOpenCountsOnlyAfterAReturnAndOnlyWhileRecent(): void
     {
-        $open = [['status' => 'pending', 'stage' => 'awaiting_customer', 'at' => 1000]];
-        self::assertTrue(Store::inFlight($open, [], 1010, true), 'returned as paid, webhook not in yet');
-        self::assertFalse(Store::inFlight($open, [], 1010, false), 'the pay page, where a cancelled checkout lands');
-        self::assertFalse(Store::inFlight($open, [], 1000 + Store::IN_FLIGHT_SECONDS, true), 'an abandoned checkout stops waiting');
+        $open = [['status' => 'pending', 'stage' => 'awaiting_customer', 'at' => 1000, 'ledger' => []]];
+        self::assertSame('processing', Store::paymentStateOf($open, 1010, true), 'returned as paid, webhook not in yet');
+        self::assertNull(Store::paymentStateOf($open, 1010, false), 'the pay page, where a cancelled checkout lands');
+        self::assertNull(Store::paymentStateOf($open, 1000 + Store::IN_FLIGHT_SECONDS, true), 'an abandoned checkout stops waiting');
     }
 
     public function testMoneyOnItsWayBlocksAnotherPaymentAndAFailureDoesNot(): void
     {
-        self::assertTrue(Store::inFlight([['status' => 'pending', 'stage' => 'processing', 'at' => 0]], [], 99999, false));
-        self::assertTrue(Store::inFlight([['status' => 'unknown', 'stage' => null, 'at' => 1000]], [], 1030, false));
-        self::assertFalse(Store::inFlight([['status' => 'failed', 'stage' => null, 'at' => 1000]], [], 1001, true));
-        self::assertFalse(Store::inFlight([], [], 1000, true), 'no payment yet');
+        self::assertSame('processing', Store::paymentStateOf([['status' => 'pending', 'stage' => 'processing', 'at' => 0, 'ledger' => []]], 99999, false));
+        self::assertSame('processing', Store::paymentStateOf([['status' => 'unknown', 'stage' => null, 'at' => 1000, 'ledger' => []]], 1030, false));
+        self::assertNull(Store::paymentStateOf([['status' => 'failed', 'stage' => null, 'at' => 1000, 'ledger' => []]], 1001, true));
+        self::assertNull(Store::paymentStateOf([], 1000, true), 'no payment yet');
     }
 
     public function testOnlyAVouchersGiftCardMethodIsLeftToItsOwnForm(): void
@@ -89,10 +101,10 @@ final class StoreTest extends TestCase
         $session = [];
         $at = Store::returnedAt($session, 'p1', 1000, 1180);
         self::assertSame(1180, $at);
-        self::assertTrue(Store::inFlight([['status' => 'pending', 'stage' => 'awaiting_customer', 'at' => $at]], [], 1180, true));
+        self::assertSame('processing', Store::paymentStateOf([['status' => 'pending', 'stage' => 'awaiting_customer', 'at' => $at, 'ledger' => []]], 1180, true));
         self::assertSame(1180, Store::returnedAt($session, 'p1', 1000, 1250), 'a reload keeps the first return');
         $at = Store::returnedAt($session, 'p1', 1000, 1180 + Store::IN_FLIGHT_SECONDS);
-        self::assertFalse(Store::inFlight([['status' => 'pending', 'stage' => 'awaiting_customer', 'at' => $at]], [], 1180 + Store::IN_FLIGHT_SECONDS, true));
+        self::assertNull(Store::paymentStateOf([['status' => 'pending', 'stage' => 'awaiting_customer', 'at' => $at, 'ledger' => []]], 1180 + Store::IN_FLIGHT_SECONDS, true));
         self::assertSame(1300, Store::returnedAt($session, 'p1', 1300, 1310), 'a later change of the payment counts');
     }
 }

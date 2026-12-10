@@ -3,6 +3,7 @@
 namespace EvoSaasDemo;
 
 use Elcreator\aFina\SCommerce\Payments\CheckoutPayments;
+use Elcreator\aFina\SCommerce\Payments\LedgerSubscriber;
 use Illuminate\Support\Facades\DB;
 use Seiger\sCommerce\Facades\sCart;
 use Seiger\sCommerce\Facades\sCheckout;
@@ -222,37 +223,49 @@ final class Store
     public const IN_FLIGHT_SECONDS = 120;
 
     /**
-     * Whether a payment of the order is still on its way, so the page must not ask for another one.
+     * Whether the page may ask for another payment of the order (null) or why not, see paymentStateOf().
      * $returned: the reader came back from the payment page as paid (the thank-you page), so a recent
      * checkout still open at the provider counts too; the pay page, where a cancelled checkout lands, skips it.
      */
-    public function paymentInFlight(string $identifier, bool $returned): bool
+    public function paymentState(string $identifier, bool $returned): ?string
     {
         $order = $identifier !== '' ? sOrder::query()->where('identifier', $identifier)->first(['id']) : null;
         if ($order === null) {
-            return false;
+            return null;
         }
         $payments = DB::table('afina_payments')->where('commerce_source', 'scommerce')->where('order_local_id', (string) $order->id)
             ->get(['uuid', 'status', 'pending_stage', 'created_at', 'updated_at']);
-        $events = $payments->isEmpty() ? [] : DB::table('afina_events')->where('event_type', 'PaymentCaptured')
-            ->whereIn('source_entity_id', $payments->pluck('uuid')->all())->pluck('event_id')->all();
-        $deliveries = $events === [] ? [] : DB::table('afina_deliveries')->whereIn('event_id', $events)->pluck('status')->all();
+        $events = $payments->isEmpty() ? collect() : DB::table('afina_events')->where('event_type', 'PaymentCaptured')
+            ->whereIn('source_entity_id', $payments->pluck('uuid')->all())->pluck('source_entity_id', 'event_id');
+        $ledger = [];
+        if ($events->isNotEmpty()) {
+            foreach (DB::table('afina_deliveries')->whereIn('event_id', $events->keys()->all())->where('consumer_id', LedgerSubscriber::ID)
+                ->get(['event_id', 'status']) as $d) {
+                $ledger[(string) $events[$d->event_id]][] = (string) $d->status;
+            }
+        }
 
         $now = time();
-        $rows = $payments->map(static function ($p) use ($returned, $now): array {
+        $rows = $payments->map(static function ($p) use ($returned, $now, $ledger): array {
             $at = max((int) strtotime((string) $p->created_at), (int) strtotime((string) $p->updated_at));
             if ($returned && isset($_SESSION) && in_array((string) $p->status, self::OPEN, true)) {
                 $at = self::returnedAt($_SESSION, (string) $p->uuid, $at, $now);
             }
 
-            return ['status' => (string) $p->status, 'stage' => $p->pending_stage, 'at' => $at];
+            return ['status' => (string) $p->status, 'stage' => $p->pending_stage, 'at' => $at, 'ledger' => $ledger[(string) $p->uuid] ?? []];
         })->all();
 
-        return self::inFlight($rows, array_map('strval', $deliveries), $now, $returned);
+        return self::paymentStateOf($rows, $now, $returned);
     }
 
     /** aFina payment statuses that are not final yet. */
     private const OPEN = ['created', 'unknown', 'pending'];
+
+    /** aFina payment statuses holding the customer's money. */
+    private const CAPTURED = ['captured', 'partially_captured'];
+
+    /** Statuses of a delivery aFina is still working on. */
+    private const DELIVERING = ['queued', 'running', 'retry', 'parked'];
 
     /**
      * When the wait for an open payment starts: its last change, or the reader's first return for it
@@ -266,26 +279,33 @@ final class Store
     }
 
     /**
-     * @param list<array{status: string, stage: ?string, at: int}> $payments the order's aFina payments (at: last change, Unix time)
-     * @param list<string> $deliveries statuses of the deliveries of the order's captures (ledger, gift cards)
+     * @param list<array{status: string, stage: ?string, at: int, ledger: list<string>}> $payments the order's aFina
+     *        payments (at: last change, Unix time; ledger: statuses of the store ledger's deliveries of its captures)
+     * @return ?string null: another payment may be offered; 'processing': on its way, the page refreshes;
+     *         'held': captured but not booked by the store's ledger, the shop has to check it
      */
-    public static function inFlight(array $payments, array $deliveries, int $now, bool $returned): bool
+    public static function paymentStateOf(array $payments, int $now, bool $returned): ?string
     {
-        // Captured, not yet in the store's ledger. A dead delivery waits for the owner, not for the reader.
-        if (array_intersect($deliveries, ['queued', 'running', 'retry', 'parked']) !== []) {
-            return true;
-        }
+        $state = null;
         foreach ($payments as $p) {
-            $open = in_array($p['status'], self::OPEN, true);
-            if ($p['status'] === 'pending' && $p['stage'] === 'processing') {
-                return true; // finished by the reader, the money is not there yet (e.g. SEPA)
+            $recent = $now - $p['at'] < self::IN_FLIGHT_SECONDS;
+            if (in_array($p['status'], self::CAPTURED, true)) {
+                $unbooked = array_diff($p['ledger'], ['succeeded', 'ignored']);
+                if (array_intersect($unbooked, self::DELIVERING) !== [] || ($p['ledger'] === [] && $recent)) {
+                    $state ??= 'processing';
+                } elseif ($unbooked !== [] || $p['ledger'] === []) {
+                    return 'held'; // e.g. a dead delivery: charging again would take the money twice
+                }
+                continue;
             }
-            if ($open && $now - $p['at'] < self::IN_FLIGHT_SECONDS && ($returned || $p['stage'] !== 'awaiting_customer')) {
-                return true;
+            if ($p['status'] === 'pending' && $p['stage'] === 'processing') {
+                $state ??= 'processing'; // finished by the reader, the money is not there yet (e.g. SEPA)
+            } elseif (in_array($p['status'], self::OPEN, true) && $recent && ($returned || $p['stage'] !== 'awaiting_customer')) {
+                $state ??= 'processing';
             }
         }
 
-        return false;
+        return $state;
     }
 
     /** @return list<array<string, mixed>> methods paying the rest of an order with one button (the gift card has its own form) */

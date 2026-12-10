@@ -47,7 +47,9 @@ amount and card 4242. **Pay** completes the session and posts a signed
 line and the payment from the ledger. When the browser is back before the webhook or before the
 store's ledger has the payment, the page says *Thank you, your payment is being processed* and
 reloads itself every few seconds; it offers no second payment while a payment of the order is on
-its way (an aFina payment not final yet, or a delivery of its capture still pending).
+its way (an aFina payment not final yet, or a delivery of its capture still pending). A captured
+payment the store's ledger never booked (its delivery is dead) says *Thank you, your payment was
+received*: the shop checks it, and neither page offers another payment.
 
 The seed placed `LENS-1001` the same way, through the site like a browser;
 `bin/demo.sh order --items PACK-GOLDEN-HOUR:1` places another one:
