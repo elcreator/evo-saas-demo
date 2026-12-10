@@ -11,9 +11,13 @@
 {elseif $order['outstanding'] <= 0}
     <p class="notice">Order {$order['number']} is paid. Nothing is due.</p>
     {include 'site-order.latte', order: $order}
+{elseif $store->paymentInFlight($order['identifier'], false)}
+    {* A payment is captured and not yet in the ledger: asking again would charge twice. *}
+    <p class="notice" data-payment-processing data-refresh="3">A payment for order {$order['number']} is on its way to the store. This page updates by itself in a few seconds.</p>
+    {include 'site-order.latte', order: $order}
 {else}
     <p class="lead">Order {$order['number']}: <strong>{$order['outstandingText']}</strong> to pay. The amount comes from the store's payments ledger.</p>
-    <div class="paylist" data-pay data-order="{$order['identifier']}" data-thanks="/thank-you/">
+    <div class="paylist" data-pay data-order="{$order['identifier']}" data-thanks="/thank-you/?order={$order['identifier']}">
         {foreach $store->payMethods() as $payment}
             <button type="button" class="method method--button {$payment['css_class'] ?? ''}" data-pay-method="{$payment['key']}">
                 <span class="method__text"><strong>{$payment['title']}</strong>{if !empty($payment['description'])}<small>{$payment['description']}</small>{/if}</span>

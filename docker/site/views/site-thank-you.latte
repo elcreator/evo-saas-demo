@@ -6,19 +6,25 @@
 {var $store = app('EvoSaasDemo\Store')}
 {var $order = $store->lastOrder()}
 {var $stage = $order ? ($store->payment($order['identifier'])['pending_stage'] ?? null) : null}
+{* Back from the payment page before the provider or the store's ledger has the payment: no second payment is offered. *}
+{var $processing = $order && !$order['paid'] && $store->paymentInFlight($order['identifier'], true)}
 {if !$order}
     <header class="pagehead"><h1>Thank you</h1></header>
     <p>There is no order in this session. <a href="/store/">Back to the store</a></p>
 {else}
 <header class="pagehead">
-    <h1>{if $order['paid']}Thank you, your order is paid{else}Thank you, your order is placed{/if}</h1>
-    <p class="lead">Order {$order['number']}.{if $stage === 'awaiting_customer'} The payment was not completed yet.{/if}</p>
+    <h1>{if $order['paid']}Thank you, your order is paid{elseif $processing}Thank you, your payment is being processed{else}Thank you, your order is placed{/if}</h1>
+    <p class="lead">Order {$order['number']}.{if !$processing && $stage === 'awaiting_customer'} The payment was not completed yet.{/if}</p>
 </header>
-{if !$order['paid'] && $order['paymentMessage']}
-    <p class="notice notice--warn" data-payment-message>The payment could not be started: {$order['paymentMessage']}{if $order['paymentCode']} ({$order['paymentCode']}){/if}</p>
-{/if}
-{if !$order['paid'] && $order['outstanding'] > 0}
-    <p><a class="button button--ghost" href="/pay/?order={$order['identifier']}">Pay {$order['outstandingText']}</a></p>
+{if $processing}
+    <p class="notice" data-payment-processing data-refresh="3">The payment is on its way to the store. This page updates by itself in a few seconds.</p>
+{elseif !$order['paid']}
+    {if $order['paymentMessage']}
+        <p class="notice notice--warn" data-payment-message>The payment could not be started: {$order['paymentMessage']}{if $order['paymentCode']} ({$order['paymentCode']}){/if}</p>
+    {/if}
+    {if $order['outstanding'] > 0}
+        <p><a class="button button--ghost" href="/pay/?order={$order['identifier']}">Pay {$order['outstandingText']}</a></p>
+    {/if}
 {/if}
 {* Gift card codes of this order (aVoucher): issued once the payment is captured; uncached, personal. *}
 [!aVoucherCodes!]

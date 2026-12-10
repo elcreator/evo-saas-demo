@@ -217,6 +217,54 @@ final class Store
         return $order ? $this->order($order) : null;
     }
 
+    /** Seconds a payment the provider has not settled counts as on its way: the reader may be back before its webhook. */
+    public const IN_FLIGHT_SECONDS = 120;
+
+    /**
+     * Whether a payment of the order is still on its way, so the page must not ask for another one.
+     * $returned: the reader came back from the payment page as paid (the thank-you page), so a recent
+     * checkout still open at the provider counts too; the pay page, where a cancelled checkout lands, skips it.
+     */
+    public function paymentInFlight(string $identifier, bool $returned): bool
+    {
+        $order = $identifier !== '' ? sOrder::query()->where('identifier', $identifier)->first(['id']) : null;
+        if ($order === null) {
+            return false;
+        }
+        $payments = DB::table('afina_payments')->where('commerce_source', 'scommerce')->where('order_local_id', (string) $order->id)
+            ->get(['uuid', 'status', 'pending_stage', 'created_at', 'updated_at']);
+        $events = $payments->isEmpty() ? [] : DB::table('afina_events')->where('event_type', 'PaymentCaptured')
+            ->whereIn('source_entity_id', $payments->pluck('uuid')->all())->pluck('event_id')->all();
+        $deliveries = $events === [] ? [] : DB::table('afina_deliveries')->whereIn('event_id', $events)->pluck('status')->all();
+
+        return self::inFlight($payments->map(static fn ($p) => ['status' => (string) $p->status, 'stage' => $p->pending_stage,
+            'at' => max((int) strtotime((string) $p->created_at), (int) strtotime((string) $p->updated_at))])->all(),
+            array_map('strval', $deliveries), time(), $returned);
+    }
+
+    /**
+     * @param list<array{status: string, stage: ?string, at: int}> $payments the order's aFina payments (at: last change, Unix time)
+     * @param list<string> $deliveries statuses of the deliveries of the order's captures (ledger, gift cards)
+     */
+    public static function inFlight(array $payments, array $deliveries, int $now, bool $returned): bool
+    {
+        // Captured, not yet in the store's ledger. A dead delivery waits for the owner, not for the reader.
+        if (array_intersect($deliveries, ['queued', 'running', 'retry', 'parked']) !== []) {
+            return true;
+        }
+        foreach ($payments as $p) {
+            $open = in_array($p['status'], ['created', 'unknown', 'pending'], true);
+            if ($p['status'] === 'pending' && $p['stage'] === 'processing') {
+                return true; // finished by the reader, the money is not there yet (e.g. SEPA)
+            }
+            if ($open && $now - $p['at'] < self::IN_FLIGHT_SECONDS && ($returned || $p['stage'] !== 'awaiting_customer')) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     /** @return list<array<string, mixed>> methods that can pay the rest of an order (the gift card is entered at checkout) */
     public function payMethods(): array
     {

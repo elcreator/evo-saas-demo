@@ -1330,12 +1330,17 @@ function completeOrder(array $spec, array $i, Reader $reader, string $redirect, 
     if ((float) $i['outstanding'] > 0) {
         if (!str_contains($redirect, '/pay/cs_')) {
             // A gift card covered part of it (redirect to the pay page): the rest by card there.
-            $r = $reader->json('/scommerce/pay-order/' . rawurlencode($methods['card']), ['order' => $i['identifier']]);
+            $r = $reader->json('/scommerce/pay-order/' . rawurlencode($methods['card'] ?? fail('the pay page offers no card payment')), ['order' => $i['identifier']]);
             $redirect = (string) ($r['json']['redirectTo'] ?? '');
             say("  store: pay page, card for the rest -> HTTP {$r['status']}" . ($redirect !== '' ? "; redirect $redirect" : ' ' . substr($r['body'], 0, 300)));
         }
         preg_match('~/pay/(cs_[A-Za-z0-9_]+)~', $redirect, $m) || fail("order {$i['number']}: no Stripe Checkout redirect");
         $back = mockPay($m[1]);
+        // Back before the store's ledger has the payment: the thank-you page must not ask for it a second time.
+        $landing = $reader->get((string) parse_url($back, PHP_URL_PATH) . '?' . parse_url($back, PHP_URL_QUERY))['body'];
+        $seen = str_contains($landing, 'data-payment-processing') ? 'payment being processed' : (str_contains($landing, 'your order is paid') ? 'paid' : 'placed');
+        say("  store: thank-you page right after the return: $seen" . (str_contains($landing, 'href="/pay/?order=') ? ', offers to pay again' : ', no second payment offered'));
+        str_contains($landing, 'href="/pay/?order=') && fail("order {$i['number']}: the thank-you page offers another payment while the first is on its way");
     }
     // The ledger row and the gift card are aFina deliveries.
     $i = waitFor(static function () use ($i) {
@@ -1373,8 +1378,14 @@ function resumeOrder(string $key, array $spec): void
     $i = inspect($o['number']) ?? fail("order $key ({$o['number']}) is gone");
     say("Order $key {$i['number']} was not completed by an earlier run: resuming (captured {$i['captured']} of {$i['total']} EUR)");
     $reader = reader($spec['reader']);
-    $pay = $reader->get('/pay/?order=' . rawurlencode($i['identifier']));
+    // A payment the earlier run left on its way is booked first; the pay page offers nothing until then.
+    $pay = waitFor(static function () use ($reader, $i) {
+        deliverNow();
+        $page = $reader->get('/pay/?order=' . rawurlencode($i['identifier']));
+        return str_contains($page['body'], 'data-payment-processing') ? null : $page;
+    }, 60) ?? fail("order {$i['number']}: a payment stays on its way: " . json_encode(inspect($i['identifier'])));
     $methods = payMethodKeys($pay['body']);
+    $i = inspect($i['identifier']);
     if ((float) $i['outstanding'] > 0 && $spec['method'] === 'giftcard') {
         // A gift card is held per browser session: enter it in this one, then pay with it from the pay page.
         $code = $spec['giftcard'] === 'latest' ? (array_key_first(mailedCodes(READERS[$spec['reader']]['email'])) ?? fail('no gift card code in Mailpit'))

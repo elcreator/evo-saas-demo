@@ -96,6 +96,10 @@
         });
     }
 
+    // A payment on its way (thank-you and pay pages): look again shortly; the server stops asking once it settles.
+    const refresh = document.querySelector('[data-refresh]');
+    if (refresh) setTimeout(() => location.reload(), Number(refresh.dataset.refresh || 3) * 1000);
+
     // Pay page: pay what is still due (sCommerce computes the amount).
     const pay = document.querySelector('[data-pay]');
     if (pay) {

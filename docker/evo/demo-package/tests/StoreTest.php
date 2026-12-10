@@ -40,4 +40,30 @@ final class StoreTest extends TestCase
         // 25.00 total, 10.00 captured, 3.00 of it refunded: 15.00 was never paid.
         self::assertSame(1500, Store::dueMinor(2500, 1000));
     }
+
+    /** Back from the payment page: the provider has the capture, the store's ledger does not yet. */
+    public function testACaptureNotYetInTheLedgerIsInFlight(): void
+    {
+        $captured = [['status' => 'captured', 'stage' => null, 'at' => 1000]];
+        self::assertTrue(Store::inFlight($captured, ['queued', 'queued'], 1005, true));
+        self::assertTrue(Store::inFlight($captured, ['succeeded', 'retry'], 1005, false), 'the pay page waits too');
+        self::assertFalse(Store::inFlight($captured, ['succeeded', 'ignored'], 1005, true), 'booked');
+        self::assertFalse(Store::inFlight($captured, ['dead'], 1005, true), 'a dead delivery waits for the owner');
+    }
+
+    public function testACheckoutStillOpenCountsOnlyAfterAReturnAndOnlyWhileRecent(): void
+    {
+        $open = [['status' => 'pending', 'stage' => 'awaiting_customer', 'at' => 1000]];
+        self::assertTrue(Store::inFlight($open, [], 1010, true), 'returned as paid, webhook not in yet');
+        self::assertFalse(Store::inFlight($open, [], 1010, false), 'the pay page, where a cancelled checkout lands');
+        self::assertFalse(Store::inFlight($open, [], 1000 + Store::IN_FLIGHT_SECONDS, true), 'an abandoned checkout stops waiting');
+    }
+
+    public function testMoneyOnItsWayBlocksAnotherPaymentAndAFailureDoesNot(): void
+    {
+        self::assertTrue(Store::inFlight([['status' => 'pending', 'stage' => 'processing', 'at' => 0]], [], 99999, false));
+        self::assertTrue(Store::inFlight([['status' => 'unknown', 'stage' => null, 'at' => 1000]], [], 1030, false));
+        self::assertFalse(Store::inFlight([['status' => 'failed', 'stage' => null, 'at' => 1000]], [], 1001, true));
+        self::assertFalse(Store::inFlight([], [], 1000, true), 'no payment yet');
+    }
 }
