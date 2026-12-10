@@ -303,6 +303,16 @@ expect_locked_lesson() { # $1 label, $2 page, $3 ad slots, more +/-TEXT: 401 and
 }
 expect_open_lesson() { expect_page "$1: Gold lesson" "$2" 200 "$3" "+lesson-body" "+$lesson_text" "-paywall-upsell"; }
 
+# A reader who bought the night course on her own (scenario 13) keeps its lessons: the lock checks follow that.
+owns_night_course() { [ "$(seed has-group "$1" "Course: Night photography" 2>/dev/null | tail -n1 | tr -d '\r')" = 1 ]; }
+expect_jana_lesson() { # label slots
+    if owns_night_course jana.test@example.test; then
+        expect_open_lesson "$1, owns the night course" "$(fetch "$site$lesson" -b "$jar")" "$2"
+    else
+        expect_locked_lesson "$1" "$(fetch "$site$lesson" -b "$jar")" "$2" "${@:3}"
+    fi
+}
+
 verify_tiers() {
     local site jar who email password
     site="$(site_url)"
@@ -324,7 +334,7 @@ verify_tiers() {
             jana)
                 expect_free_article "jana (Free)" "$(fetch "$site$basics" -b "$jar")" 3
                 expect_teaser "jana (Free)" "$(fetch "$site$critiques" -b "$jar")" 3
-                expect_locked_lesson "jana (Free)" "$(fetch "$site$lesson" -b "$jar")" 3 "-Already a member? Sign in"
+                expect_jana_lesson "jana (Free)" 3 "-Already a member? Sign in"
                 ;;
             silvia)
                 expect_free_article "silvia (Silver)" "$(fetch "$site$basics" -b "$jar")" 0
@@ -359,12 +369,12 @@ verify_level_change() { # bin/demo.sh tier on a signed-in reader: the same sessi
     trap "seed tier $email $before >/dev/null 2>&1 || true" EXIT
     seed tier "$email" silver >/dev/null 2>&1 || bad "tier $email silver" "the seed refused"
     expect_full_article "jana, now Silver" "$(fetch "$site$critiques" -b "$jar")" 0
-    expect_locked_lesson "jana, now Silver" "$(fetch "$site$lesson" -b "$jar")" 0
+    expect_jana_lesson "jana, now Silver" 0
     seed tier "$email" gold >/dev/null 2>&1 || bad "tier $email gold" "the seed refused"
     expect_open_lesson "jana, now Gold" "$(fetch "$site$lesson" -b "$jar")" 0
     seed tier "$email" free >/dev/null 2>&1 || bad "tier $email free" "the seed refused"
     expect_teaser "jana, Free again" "$(fetch "$site$critiques" -b "$jar")" 3
-    expect_locked_lesson "jana, Free again" "$(fetch "$site$lesson" -b "$jar")" 3
+    expect_jana_lesson "jana, Free again" 3
     if [ "$before" != free ]; then
         seed tier "$email" "$before" >/dev/null 2>&1 || bad "tier $email $before" "Jana's level could not be restored"
     fi

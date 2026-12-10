@@ -749,6 +749,15 @@ function stepLevel(string $email): void
     say(paywall()->level($id));
 }
 
+/** Prints 1 when the reader is in the user group (a course bought on its own), else 0. */
+function stepHasGroup(string $email, string $group): void
+{
+    $id = (int) db()->table('user_attributes')->where('email', $email)->value('internalKey');
+    $id > 0 || fail("no user with the e-mail $email");
+    say(db()->table('member_groups')->join('membergroup_names', 'membergroup_names.id', '=', 'member_groups.user_group')
+        ->where('member_groups.member', $id)->where('membergroup_names.name', $group)->exists() ? '1' : '0');
+}
+
 function stepVerify(): void
 {
     $state = state();
@@ -1808,6 +1817,7 @@ if ($action === 'step') {
         'e2e-reader' => stepE2eReader($args[0], $args[1], $args[2]),
         'reconcile' => stepReconcile(),
         'level' => stepLevel($args[0]),
+        'has-group' => stepHasGroup($args[0], $args[1]),
         'verify' => stepVerify(),
         'page-id' => stepPageId($args[0]),
         'clear-cache' => evo()->clearCache('full'),

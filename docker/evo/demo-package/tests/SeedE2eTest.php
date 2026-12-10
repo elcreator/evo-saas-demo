@@ -38,4 +38,12 @@ final class SeedE2eTest extends TestCase
         self::assertMatchesRegularExpression("~step\('payment-methods'\);\s+step\('reconcile'\);~", $this->seed);
         self::assertStringContainsString('PurchaseReconciler', $this->body('stepReconcile'));
     }
+
+    public function testVerifyAllowsJanaToOwnTheCourse(): void
+    {
+        $demo = (string) file_get_contents(__DIR__ . '/../../../../bin/demo.sh');
+        self::assertStringContainsString("'has-group' => stepHasGroup(", $this->seed);
+        self::assertStringContainsString('seed has-group', $demo);
+        self::assertDoesNotMatchRegularExpression('~expect_locked_lesson "jana[^"]*" "\$\(fetch "\$site\$lesson" -b "\$jar"\)"~', $demo);
+    }
 }
