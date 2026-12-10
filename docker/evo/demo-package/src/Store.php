@@ -164,6 +164,12 @@ final class Store
      * sCommerce charges by (PaymentSchedule::nextPayment, refunds not deducted): money the shop gave back
      * is not asked for again. PaymentSummary::outstandingMinor() is a status balance, not the charge.
      */
+    /** Paid by the same rule as dueMinor: a later refund does not make a paid order unpaid again. */
+    public static function isPaid(int $totalMinor, int $capturedMinor): bool
+    {
+        return $capturedMinor > 0 && self::dueMinor($totalMinor, $capturedMinor) <= 0;
+    }
+
     public static function dueMinor(int $totalMinor, int $capturedMinor): int
     {
         return max(0, $totalMinor - $capturedMinor);
@@ -186,7 +192,7 @@ final class Store
             'number' => OrderReferenceFormatter::referenceWithPrefix($order->reference) ?? ('#' . $order->id),
             'date' => (string) $order->created_at,
             'total' => $this->money((float) $order->cost, (string) $order->currency),
-            'paid' => $summary->outstandingMinor() <= 0 && $summary->capturedMinor > 0,
+            'paid' => self::isPaid($summary->totalMinor, $summary->capturedMinor),
             'refunded' => $summary->refundedMinor > 0,
             'refundedText' => $this->money($summary->refundedMinor / 100, (string) $order->currency),
             'outstanding' => $outstanding,

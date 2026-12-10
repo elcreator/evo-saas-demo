@@ -35,6 +35,14 @@ final class StoreTest extends TestCase
         self::assertSame(0, Store::dueMinor(500, 500));
     }
 
+    public function testARefundedOrderStaysPaidOnEveryPage(): void
+    {
+        // Fully and partly refunded orders were captured in full: both pages say paid, the order page adds "Refunded".
+        self::assertTrue(Store::isPaid(500, 500));
+        self::assertFalse(Store::isPaid(2500, 1000), 'partly paid');
+        self::assertFalse(Store::isPaid(900, 0), 'unpaid');
+    }
+
     public function testAPartlyPaidOrderWithARefundStillShowsItsUnpaidRemainder(): void
     {
         // 25.00 total, 10.00 captured, 3.00 of it refunded: 15.00 was never paid.
