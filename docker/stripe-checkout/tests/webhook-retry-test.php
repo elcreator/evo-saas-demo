@@ -18,6 +18,20 @@ check(($seen['status'] ?? '') === 'complete' && ($seen['webhook_ok'] ?? null) ==
     'while the event is delivered the session is stored with it pending, so a stop then leaves a resend');
 forgetHooks();
 
+echo "Card, stripe-mock refuses the intent:\n";
+session('cs_refused', false);
+file_put_contents("$work/stub/mock-status", '402');
+[$status, $location, $body] = request('POST', '/pay/cs_refused', ['action' => 'pay']);
+@unlink("$work/stub/mock-status");
+check($status === 502 && str_contains($body, 'no payment was made'), "pay shows the provider's refusal (HTTP $status)");
+check(stored('cs_refused')['status'] === 'open' && stored('cs_refused')['payment_intent'] === null && hooks() === [],
+    'the session stays open with no intent, and the shop gets no webhook');
+
+echo "SEPA session created with payment_method_types:\n";
+request('POST', '/v1/checkout/sessions', ['payment_method_types' => ['sepa_debit'], 'success_url' => 'http://shop.test/ok',
+    'line_items' => [['quantity' => 1, 'price_data' => ['currency' => 'eur', 'unit_amount' => 500, 'product_data' => ['name' => 'Pack']]]]]);
+check((stored('cs_created')['allowed_payment_method_types'] ?? []) === ['sepa_debit'], 'the session is a SEPA debit');
+
 echo "Card, aFina answers 503:\n";
 session('cs_card', false);
 aFinaAnswers(503);

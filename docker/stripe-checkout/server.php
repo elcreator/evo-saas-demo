@@ -115,7 +115,8 @@ function proxy(string $mock, string $public, string $path, string $method): void
             'currency' => strtolower((string) ($line['price_data']['currency'] ?? 'eur')),
             'amount_total' => (int) ($line['price_data']['unit_amount'] ?? 0) * (int) ($line['quantity'] ?? 1),
             'name' => (string) ($line['price_data']['product_data']['name'] ?? 'Order'),
-            'allowed_payment_method_types' => array_values((array) ($params['allowed_payment_method_types'] ?? ['card'])),
+            // aFinaStripe sends allowed_payment_method_types (API 2026-09-30+); older clients send payment_method_types.
+            'allowed_payment_method_types' => array_values((array) ($params['allowed_payment_method_types'] ?? $params['payment_method_types'] ?? ['card'])),
             'status' => 'open',
             'payment_status' => 'unpaid',
             'payment_intent' => null,
@@ -177,11 +178,20 @@ function pay(string $mock, array $session, string $action): void
         $form = $sepa
             ? ['type' => 'sepa_debit', 'sepa_debit' => ['iban' => 'DE89370400440532013000'], 'billing_details' => ['name' => 'Demo customer', 'email' => 'customer@example.test']]
             : ['type' => 'card', 'card' => ['number' => '4242424242424242', 'exp_month' => 12, 'exp_year' => (int) date('Y') + 2, 'cvc' => '123']];
-        [, $pm] = http('POST', "$mock/v1/payment_methods", [$key], http_build_query($form));
-        [, $pi] = http('POST', "$mock/v1/payment_intents", [$key], http_build_query(['amount' => $session['amount_total'],
-            'currency' => $session['currency'], 'payment_method' => json_decode($pm, true)['id'] ?? '', 'confirm' => 'true',
-            'payment_method_types' => [$sepa ? 'sepa_debit' : 'card']]));
-        $session['payment_intent'] = (string) (json_decode($pi, true)['id'] ?? 'pi_local_' . bin2hex(random_bytes(8)));
+        [$pmStatus, $pm] = http('POST', "$mock/v1/payment_methods", [$key], http_build_query($form));
+        $pmId = (string) (json_decode($pm, true)['id'] ?? '');
+        [$piStatus, $pi] = $pmStatus === 200 && $pmId !== '' ? http('POST', "$mock/v1/payment_intents", [$key], http_build_query([
+            'amount' => $session['amount_total'], 'currency' => $session['currency'], 'payment_method' => $pmId, 'confirm' => 'true',
+            'payment_method_types' => [$sepa ? 'sepa_debit' : 'card']])) : [$pmStatus, ''];
+        $piId = (string) (json_decode($pi, true)['id'] ?? '');
+        if ($piStatus !== 200 || $piId === '') {
+            // No payment at the provider: the session stays open and the shop hears nothing.
+            flock($lock, LOCK_UN);
+            http_response_code(502);
+            page($session, null, "stripe-mock answered HTTP $piStatus, so no payment was made. Try again.");
+            return;
+        }
+        $session['payment_intent'] = $piId;
         $session['status'] = 'complete';
         $session['payment_status'] = $sepa ? 'unpaid' : 'paid';
         // Saved with its event pending, so a stop before delivery leaves a resend, not a silent paid session.
@@ -585,7 +595,7 @@ function reply(int $status, array $json, array $headers = []): void
 
 // -------------------------------------------------------------------------------------- pages
 
-function page(array $session, ?array $result = null): void
+function page(array $session, ?array $result = null, string $error = ''): void
 {
     $sepa = isSepa($session);
     $amount = euros($session['amount_total'], $session['currency']);
@@ -615,6 +625,9 @@ function page(array $session, ?array $result = null): void
     $refunds = refundsOf((string) ($session['payment_intent'] ?? ''));
     if ($refunds !== []) {
         echo '<h2 id="refunds">Refunds</h2>' . implode('', array_map('refundRow', $refunds));
+    }
+    if ($error !== '') {
+        echo '<p class="note">' . $h($error) . '</p>';
     }
     if ($result !== null) {
         echo '<p class="note">Webhook ' . $h($result['event']) . ' signed and posted to the shop: HTTP ' . $h($result['status']) . '</p>';

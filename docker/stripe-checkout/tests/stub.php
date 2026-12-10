@@ -7,7 +7,12 @@ header('Content-Type: application/json');
 if ($path === '/v1/payment_methods') {
     echo '{"id":"pm_test"}';
 } elseif ($path === '/v1/payment_intents') {
-    echo '{"id":"pi_test"}';
+    // $STUB_DIR/mock-status makes stripe-mock refuse the intent with that status.
+    $refuse = (int) @file_get_contents("$dir/mock-status");
+    $refuse > 0 ? http_response_code($refuse) : null;
+    echo $refuse > 0 ? '{"error":{"message":"refused"}}' : '{"id":"pi_test"}';
+} elseif ($path === '/v1/checkout/sessions') {
+    echo '{"id":"cs_created","object":"checkout.session"}';
 } elseif (str_starts_with($path, '/v1/payment_intents/')) {
     echo '{"id":"pi_fixture","object":"payment_intent","amount":1099,"amount_received":0,"currency":"usd"}';
 } elseif (str_starts_with($path, '/afina/finance/webhooks/')) {
