@@ -706,6 +706,10 @@ function stepE2eReader(string $key, string $email, string $tier): void
 {
     $id = user(['email' => $email, 'first_name' => 'E2E', 'last_name' => ucfirst($tier)], secretFile('JANA_PASSWORD_FILE'));
     setTier($id, $tier);
+    // The group is what makes the buyer a trusted test reader (EvoSaasDemo\TestUsers); only the seed adds it.
+    $group = \EvoSaasDemo\TestUsers::E2E_GROUP;
+    $groupId = db()->table('membergroup_names')->where('name', $group)->value('id') ?? db()->table('membergroup_names')->insertGetId(['name' => $group]);
+    db()->table('member_groups')->updateOrInsert(['user_group' => $groupId, 'member' => $id], []);
     echo json_encode($id) . PHP_EOL;
 }
 

@@ -28,6 +28,11 @@ final class SeedE2eTest extends TestCase
         self::assertDoesNotMatchRegularExpression("~reader\('(jana|silvia|gustav)'\)|'reader' => '~", $e2e);
     }
 
+    public function testE2eBuyersJoinTheTrustedGroupInTheSeed(): void
+    {
+        self::assertStringContainsString('TestUsers::E2E_GROUP', $this->body('stepE2eReader'));
+    }
+
     public function testSeedReconcilesExistingOrdersAfterTheStore(): void
     {
         self::assertMatchesRegularExpression("~step\('payment-methods'\);\s+step\('reconcile'\);~", $this->seed);
