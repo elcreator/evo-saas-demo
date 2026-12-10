@@ -20,6 +20,12 @@ final class TestUsersTest extends TestCase
         self::assertSame('SILVIA.test@example.test', TestUsers::trusted('SILVIA.test@example.test', self::LIST));
     }
 
+    public function testTheE2eBuyersAreTrustedWithoutBeingListed(): void
+    {
+        self::assertSame('e2e-silver-m4x9.test@example.test', TestUsers::trusted('e2e-silver-m4x9.test@example.test', []));
+        self::assertNull(TestUsers::trusted('e2e-silver@example.com', []));
+    }
+
     public function testAnyoneElseIsLive(): void
     {
         self::assertNull(TestUsers::trusted('new.reader@example.test', self::LIST));

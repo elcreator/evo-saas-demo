@@ -28,6 +28,9 @@ final class TestUsers
     {
         $trusted = array_map(static fn ($e) => strtolower(trim((string) $e)), $trusted);
 
-        return $email !== null && $email !== '' && in_array(strtolower(trim($email)), $trusted, true) ? $email : null;
+        $listed = $email !== null && $email !== '' && in_array(strtolower(trim($email)), $trusted, true);
+
+        // The throwaway buyers of `bin/demo.sh e2e` (e2e-<level>-<run>.test@example.test).
+        return $listed || ($email !== null && preg_match('/^e2e-[a-z0-9-]+\.test@example\.test$/i', trim($email)) === 1) ? $email : null;
     }
 }
