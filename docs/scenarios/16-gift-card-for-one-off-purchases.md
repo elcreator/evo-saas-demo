@@ -64,7 +64,8 @@ Add **Film mono presets** (9.00) to the cart. At checkout, enter the code in the
 code** field and **Apply**: the box says *Gift card \*\*\*\*-4ACX: up to 25.00 EUR*. Choose the
 payment method **Gift card** and **Place order**. The card covers the order, so no Stripe page
 opens; the browser goes straight to *Thank you, your order is paid*. With an order above the
-balance, the rest is paid by card from the order's pay page.
+balance, the rest is paid by card from the order's pay page. The pay page of an order that still
+owes something also has aVoucher's **Gift card** form: enter a code there to pay what is due with it.
 
 `bin/demo.sh order --items PACK-FILM-MONO:1 --giftcard latest` does the same with the newest code
 mailed to the reader:

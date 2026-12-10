@@ -44,7 +44,10 @@ The browser lands on the Checkout mock, `http://localhost:8634/pay/cs_test_<...>
 amount and card 4242. **Pay** completes the session and posts a signed
 `checkout.session.completed` to aFina's webhook. The browser returns to
 `http://localhost:8631/thank-you/?order=<identifier>`: *Thank you, your order is paid*, with the
-line and the payment from the ledger.
+line and the payment from the ledger. When the browser is back before the webhook or before the
+store's ledger has the payment, the page says *Thank you, your payment is being processed* and
+reloads itself every few seconds; it offers no second payment while a payment of the order is on
+its way (an aFina payment not final yet, or a delivery of its capture still pending).
 
 The seed placed `LENS-1001` the same way, through the site like a browser;
 `bin/demo.sh order --items PACK-GOLDEN-HOUR:1` places another one:
