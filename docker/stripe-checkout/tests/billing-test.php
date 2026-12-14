@@ -381,5 +381,16 @@ press($month, 'advance_paid');
 check(gmdate('Y-m-d', $feb['items']['data'][0]['current_period_end']) === '2030-02-28' && gmdate('Y-m-d', $mar['items']['data'][0]['current_period_end']) === '2030-03-31',
     'a subscription anchored on the 31st renews on Feb 28 and then on Mar 31');
 
+// A schedule that ends with end_behavior=cancel cancels the subscription instead of renewing it.
+[, $sched] = subscribe('price_silver_monthly', 'R4');
+[, $sch] = api('POST', '/v1/subscription_schedules', ['from_subscription' => $sched], 'sch-r4');
+api('POST', "/v1/subscription_schedules/{$sch['id']}", ['end_behavior' => 'cancel'], 'sch-r4b');
+forgetHooks();
+press($sched, 'advance_paid');
+[, $cut] = sub($sched);
+$kinds = types(hooks());
+check($cut['status'] === 'canceled' && in_array('customer.subscription.deleted', $kinds, true) && !in_array('invoice.paid', $kinds, true),
+    'end_behavior cancel: the subscription is canceled at the end of the schedule, no renewal invoice');
+
 
 finish();

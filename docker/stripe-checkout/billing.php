@@ -694,6 +694,12 @@ function advance(array $sub, bool $pays): string
         $phase = current(array_filter($schedule['phases'], static fn ($p) => $p['start_date'] <= $end && $end < $p['end_date']));
         if ($phase === false) {
             // Past its last phase: the schedule ends as its end_behavior says (release keeps the subscription).
+            if ($schedule['end_behavior'] === 'cancel') {
+                saveSchedule(['status' => 'completed', 'completed_at' => time(), 'current_phase' => null] + $schedule);
+                $sub = ended($sub);
+                saveSubscription($sub, [...$events, event('customer.subscription.deleted', publicSubscription($sub))]);
+                return 'The schedule ended and the subscription with it (its end behavior is cancel).';
+            }
             saveSchedule(['status' => 'released', 'released_at' => time(), 'released_subscription' => $sub['id'], 'current_phase' => null] + $schedule);
             $sub['schedule'] = null;
         } else {
