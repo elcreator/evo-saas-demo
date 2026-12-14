@@ -221,7 +221,7 @@ function pay(string $mock, array $session, string $action): void
         $result['status'] === 200 && !$sepa ? redirect($session['success_url']) : page($session, $result);
         return;
     }
-    if ($sepa && $action === 'confirm' && $session['payment_status'] === 'unpaid' && delivered($session)) {
+    if ($sepa && $action === 'confirm' && $session['status'] === 'complete' && $session['payment_status'] === 'unpaid' && delivered($session)) {
         $session['payment_status'] = 'paid';
         $event = sessionEvent('checkout.session.async_payment_succeeded', $session);
         $session['webhook_ok'] = false;
@@ -669,6 +669,8 @@ function page(array $session, ?array $result = null, string $error = ''): void
             : '<p>Card</p><div class="field">4242 4242 4242 4242</div><div class="field">12 / ' . ((int) date('y') + 2) . ' &nbsp; CVC 123</div>';
         echo '<form method="post"><input type="hidden" name="action" value="pay"><button id="pay">Pay ' . $h($amount) . '</button></form>'
             . '<form method="post"><input type="hidden" name="action" value="cancel"><button class="secondary" id="cancel">Cancel and return to the shop</button></form>';
+    } elseif ($session['status'] === 'expired') {
+        echo '<div class="status" id="expired">This Checkout Session has expired. Nothing was charged.</div>';
     } elseif (!delivered($session)) {
         $last = end($session['log']) ?: ['status' => 0];
         echo '<div class="status error" id="undelivered">The shop has not confirmed the webhook ' . $h($session['pending']['type'] ?? '')

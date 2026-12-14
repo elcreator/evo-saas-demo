@@ -131,4 +131,16 @@ if (PHP_OS_FAMILY === 'Windows') {
     aFinaAnswers(200);
 }
 
+echo "Expired payment sessions:\n";
+forgetHooks();
+foreach ([true, false] as $sepa) {
+    $id = $sepa ? 'cs_exp_sepa' : 'cs_exp_card';
+    session($id, $sepa, ['status' => 'expired', 'webhook_ok' => true, 'log' => []]);
+    [, , $page] = request('GET', "/pay/$id");
+    request('POST', "/pay/$id", ['action' => 'confirm']);
+    check(str_contains($page, 'id="expired"') && !str_contains($page, 'id="confirm"') && !str_contains($page, 'Paid.')
+        && stored($id)['payment_status'] === 'unpaid' && stored($id)['status'] === 'expired', ($sepa ? 'SEPA' : 'card') . ': an expired session shows as expired and cannot be confirmed');
+}
+check(hooks() === [], 'no webhook was sent for them');
+
 finish();
