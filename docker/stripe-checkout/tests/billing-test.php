@@ -333,4 +333,26 @@ check(str_contains($page, "id=\"advance-paid-$checked\"") && str_contains($page,
 check(($state['subscription']['id'] ?? '') === $checked && $state['undelivered'] === 0 && count($state['invoices']) === 1 && isset($state['invoices'][0]['payments']),
     'GET /subscriptions/{id}: the JSON state for scripts');
 
+echo "Review fixes:\n";
+/** Edits the stored record of a subscription (the mock keeps no way to set its dates). */
+function tweak(string $id, array $fields): void
+{
+    global $work;
+    $file = "$work/store/$id.json";
+    file_put_contents($file, json_encode($fields + json_decode((string) file_get_contents($file), true)));
+}
+
+// A change between a monthly and a yearly price starts a new period at the new interval, charged in full.
+[, $swap] = subscribe('price_silver_monthly', 'R1');
+[, $before] = sub($swap);
+forgetHooks();
+[$status, $swapped] = api('POST', "/v1/subscriptions/$swap", ['items' => [['id' => $before['items']['data'][0]['id'], 'price' => 'price_gold_yearly', 'quantity' => 1]],
+    'proration_behavior' => 'always_invoice', 'payment_behavior' => 'pending_if_incomplete'], 'swap-1');
+$invoice = hooksUntil(2)[0]['data']['object'] ?? [];
+$swappedItem = $swapped['items']['data'][0];
+check($status === 200 && $swappedItem['current_period_end'] > time() + 360 * 86400 && $swappedItem['current_period_start'] >= time() - 5
+    && $invoice['amount_due'] === 14900 - 690 && charged($invoice)['amount'] === 14900 && charged($invoice)['period']['end'] === $swappedItem['current_period_end'],
+    'monthly to yearly: a new yearly period, the full new price less the unused old time');
+
+
 finish();

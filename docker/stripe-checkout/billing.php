@@ -377,20 +377,37 @@ function changeItem(array $sub, string $price, int $quantity, string $proration,
     $fraction = max(0.0, min(1.0, ($sub['period_end'] - $now) / max(1, $sub['period_end'] - $sub['period_start'])));
     $from = max($sub['period_start'], min($now, $sub['period_end']));
     $old = $sub['item'];
+    // A change of interval resets the billing anchor, as at Stripe: the new price is charged in full for a new period.
+    $period = prices()[$price]['interval'] === prices()[$old['price']]['interval'] ? null : ['start' => $from, 'end' => after($from, prices()[$price]['interval'], 1), 'anchor' => $from];
     $invoice = newInvoice($sub, 'subscription_update', [
         line($sub, $old['price'], $old['quantity'], -(int) round(unitOf($old['price']) * $old['quantity'] * $fraction), $from, $sub['period_end'], true),
-        line($sub, $price, $quantity, (int) round(unitOf($price) * $quantity * $fraction), $from, $sub['period_end'], true),
+        $period === null
+            ? line($sub, $price, $quantity, (int) round(unitOf($price) * $quantity * $fraction), $from, $sub['period_end'], true)
+            : line($sub, $price, $quantity, unitOf($price) * $quantity, $period['start'], $period['end'], false),
     ]);
     $paid = attempt($invoice, $sub['card'] === '4242');
     $sub['latest_invoice'] = $invoice['id'];
     if ($paid || $payment !== 'pending_if_incomplete') {
-        $sub['item'] = ['price' => $price, 'quantity' => $quantity] + $sub['item'];
+        $sub = withItem($sub, $price, $quantity, $period);
         $sub['status'] = $paid ? $sub['status'] : 'past_due';
     } else {
-        $sub['pending_update'] = ['price' => $price, 'quantity' => $quantity, 'invoice' => $invoice['id'], 'expires_at' => $now + PENDING_UPDATE_SECONDS];
+        $sub['pending_update'] = ['price' => $price, 'quantity' => $quantity, 'invoice' => $invoice['id'], 'expires_at' => $now + PENDING_UPDATE_SECONDS, 'period' => $period];
     }
     saveInvoice($invoice);
     return [$sub, [event($paid ? 'invoice.paid' : 'invoice.payment_failed', publicInvoice($invoice))]];
+}
+
+/** The item on $price; with $period (a changed interval) the subscription also moves to that period and anchor. */
+function withItem(array $sub, string $price, int $quantity, ?array $period): array
+{
+    $sub['item'] = ['price' => $price, 'quantity' => $quantity] + $sub['item'];
+    if ($period !== null) {
+        $sub['period_start'] = $period['start'];
+        $sub['period_end'] = $period['end'];
+        $sub['anchor'] = $period['anchor'];
+        $sub['cancel_at'] = $sub['cancel_at_period_end'] ? $period['end'] : $sub['cancel_at'];
+    }
+    return $sub;
 }
 
 function withCancelAtPeriodEnd(array $sub, bool $cancel): array
@@ -726,7 +743,7 @@ function retry(array $sub, bool $pays): string
         saveInvoice($invoice);
         $events[] = event($paid ? 'invoice.paid' : 'invoice.payment_failed', publicInvoice($invoice));
         if ($paid && ($sub['pending_update']['invoice'] ?? null) === $invoice['id']) {
-            $sub['item'] = ['price' => $sub['pending_update']['price'], 'quantity' => $sub['pending_update']['quantity']] + $sub['item'];
+            $sub = withItem($sub, $sub['pending_update']['price'], $sub['pending_update']['quantity'], $sub['pending_update']['period'] ?? null);
             $sub['pending_update'] = null;
             $events[] = event('customer.subscription.pending_update_applied', publicSubscription($sub));
         }
