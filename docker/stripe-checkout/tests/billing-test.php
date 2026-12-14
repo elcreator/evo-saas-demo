@@ -370,5 +370,16 @@ check($after['items']['data'][0]['price']['id'] === 'price_silver_monthly' && $a
     && in_array('customer.subscription.pending_update_expired', types(hooks()), true) && !in_array('customer.subscription.pending_update_applied', types(hooks()), true),
     'a retry after the pending update expired does not apply it');
 
+// Renewals of a subscription started on the 31st keep its day: the last day of a short month, then the 31st again.
+[, $month] = subscribe('price_silver_monthly', 'R3');
+$jan31 = gmmktime(10, 0, 0, 1, 31, 2030);
+tweak($month, ['start_date' => $jan31, 'period_start' => $jan31 - 31 * 86400, 'period_end' => $jan31]);
+press($month, 'advance_paid');
+[, $feb] = sub($month);
+press($month, 'advance_paid');
+[, $mar] = sub($month);
+check(gmdate('Y-m-d', $feb['items']['data'][0]['current_period_end']) === '2030-02-28' && gmdate('Y-m-d', $mar['items']['data'][0]['current_period_end']) === '2030-03-31',
+    'a subscription anchored on the 31st renews on Feb 28 and then on Mar 31');
+
 
 finish();

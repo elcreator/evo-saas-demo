@@ -703,7 +703,7 @@ function advance(array $sub, bool $pays): string
         }
     }
     $sub['period_start'] = $end;
-    $sub['period_end'] = after($end, prices()[$sub['item']['price']]['interval'], 1);
+    $sub['period_end'] = nextEnd($sub, $end);
     if ($sub['cancel_at'] !== null && $sub['cancel_at'] < $sub['period_end']) {
         $sub['period_end'] = $sub['cancel_at'];
     }
@@ -1248,10 +1248,24 @@ function clockOf(array $sub): int
     return $sub['clock'] + max(0, time() - $sub['clock_at']);
 }
 
-function after(int $at, string $interval, int $count): int
+/** $at plus $count intervals; months and years keep the day of $anchor (default: of $at), cut to the last day of a shorter month. */
+function after(int $at, string $interval, int $count, ?int $anchor = null): int
 {
     in_array($interval, ['day', 'week', 'month', 'year'], true) || throw BillingError::of(400, 'parameter_invalid', "Invalid interval: $interval");
-    return (new DateTimeImmutable("@$at"))->modify("+$count $interval")->getTimestamp();
+    $date = new DateTimeImmutable("@$at");
+    if ($interval === 'month' || $interval === 'year') {
+        $months = $count * ($interval === 'year' ? 12 : 1);
+        $first = $date->modify('first day of this month')->modify("+$months month");
+        $day = min((int) (new DateTimeImmutable('@' . ($anchor ?? $at)))->format('j'), (int) $first->format('t'));
+        return $first->setDate((int) $first->format('Y'), (int) $first->format('n'), $day)->getTimestamp();
+    }
+    return $date->modify("+$count $interval")->getTimestamp();
+}
+
+/** The next period end of a subscription, keeping its billing anchor. */
+function nextEnd(array $sub, int $from): int
+{
+    return after($from, prices()[$sub['item']['price']]['interval'], 1, $sub['anchor'] ?? $sub['start_date']);
 }
 
 function day(int $at): string
