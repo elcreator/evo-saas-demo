@@ -19,6 +19,8 @@
  *                page offers "Resend webhook" (the same event, signed again, as Stripe's retries).
  *                SEPA Direct Debit is delayed as at Stripe: the session completes unpaid, and a second
  *                button posts the bank's checkout.session.async_payment_succeeded.
+ * - Billing      subscriptions, schedules, invoices and the Subscriptions page with its clock: billing.php.
+ *                A refund of a subscription invoice's PaymentIntent works as one of a session's.
  *
  * Test mode only: nothing here talks to Stripe. The secret key is whatever aFinaStripe sends.
  */
@@ -39,6 +41,8 @@ if (!is_dir(STORE)) {
     mkdir(STORE, 0777, true);
 }
 
+require __DIR__ . '/billing.php';
+
 if ($path === '/health') {
     echo 'ok';
     return;
@@ -49,6 +53,10 @@ if ($path === '/v1/refunds' || str_starts_with($path, '/v1/refunds/')) {
     return;
 }
 
+if (billing($mock, $public, $path, $method)) {
+    return;
+}
+
 if (str_starts_with($path, '/v1/')) {
     proxy($mock, $public, $path, $method);
     return;
@@ -56,6 +64,10 @@ if (str_starts_with($path, '/v1/')) {
 
 if (preg_match('~^/pay/(cs_[A-Za-z0-9_]+)$~', $path, $m)) {
     $session = load($m[1]) ?? notFound();
+    if (($session['mode'] ?? 'payment') === 'subscription') {
+        subscriptionCheckout($session, $method);
+        return;
+    }
     $action = (string) ($_POST['action'] ?? 'pay');
     if ($method === 'POST' && str_starts_with($action, 'refund_')) {
         refundAction($session, $action, (string) ($_POST['refund'] ?? ''));
@@ -66,6 +78,12 @@ if (preg_match('~^/pay/(cs_[A-Za-z0-9_]+)$~', $path, $m)) {
         return;
     }
     page($session);
+    return;
+}
+
+// The buttons of a refund that belongs to no session (of a subscription invoice), on the home page.
+if ($method === 'POST' && preg_match('~^/refunds/(re_[A-Za-z0-9_]+)$~', $path, $m)) {
+    refundAction(null, (string) ($_POST['action'] ?? ''), $m[1]);
     return;
 }
 
@@ -128,9 +146,9 @@ function proxy(string $mock, string $public, string $path, string $method): void
         && ($session = load($m[1])) !== null) {
         $json = merge($json, $session);
     } elseif ($method === 'GET' && preg_match('~^/v1/payment_intents/(pi_[A-Za-z0-9_]+)$~', $path, $m)
-        && ($session = sessionByIntent($m[1])) !== null) {
+        && ($paid = payable($m[1])) !== null) {
         // aFinaStripe checks a refund against the PaymentIntent's amount_received and currency.
-        [$status, $json] = [200, intentOf(is_array($json) ? $json : [], $session)];
+        [$status, $json] = [200, intentOf(is_array($json) ? $json : [], $m[1], $paid)];
     }
 
     http_response_code($status ?: 502);
@@ -239,6 +257,9 @@ function event(string $type, array $object): array
 /** @return array{type: string, body: string} the event Stripe would send for the session's current state */
 function sessionEvent(string $type, array $session): array
 {
+    if (($session['mode'] ?? 'payment') === 'subscription') {
+        return event($type, publicSession($session));
+    }
     return event($type, ['id' => $session['id'], 'object' => 'checkout.session', 'mode' => 'payment',
         'status' => $session['status'], 'payment_status' => $session['payment_status'], 'payment_intent' => $session['payment_intent'],
         'amount_total' => $session['amount_total'], 'currency' => $session['currency'],
@@ -331,12 +352,12 @@ function createRefund(string $body, string $key): void
     parse_str($body, $params);
     $intent = (string) ($params['payment_intent'] ?? '');
     $intent !== '' || unlockAnd($lock, static fn () => stripeError(400, 'parameter_missing', 'Missing required param: payment_intent.', 'payment_intent'));
-    $session = sessionByIntent($intent)
+    $paid = payable($intent)
         ?? unlockAnd($lock, static fn () => stripeError(400, 'resource_missing', "No such payment_intent: '$intent'", 'payment_intent'));
     $charge = chargeId($intent);
-    $session['payment_status'] === 'paid'
+    $paid['paid']
         || unlockAnd($lock, static fn () => stripeError(400, 'charge_not_refundable', "Charge $charge has not succeeded yet and cannot be refunded."));
-    $left = $session['amount_total'] - refundedOf($intent);
+    $left = $paid['amount'] - refundedOf($intent);
     $left > 0 || unlockAnd($lock, static fn () => stripeError(400, 'charge_already_refunded', "Charge $charge has already been refunded."));
     $amount = isset($params['amount']) ? (string) $params['amount'] : (string) $left;
     ctype_digit($amount) && (int) $amount > 0
@@ -351,13 +372,14 @@ function createRefund(string $body, string $key): void
         'balance_transaction' => null,
         'charge' => $charge,
         'created' => time(),
-        'currency' => $session['currency'],
+        'currency' => $paid['currency'],
         'metadata' => (array) ($params['metadata'] ?? []),
         'payment_intent' => $intent,
         'reason' => isset($params['reason']) ? (string) $params['reason'] : null,
         // SEPA Direct Debit refunds take days at Stripe; card refunds succeed at once.
-        'status' => isSepa($session) ? 'pending' : 'succeeded',
-        '_session' => $session['id'],
+        'status' => $paid['sepa'] ? 'pending' : 'succeeded',
+        '_session' => $paid['session'],
+        '_invoice' => $paid['invoice'],
         '_seq' => hrtime(true),
         '_log' => [],
         '_pending' => [],
@@ -388,11 +410,24 @@ function listRefunds(array $query): void
         'has_more' => count($all) > $limit, 'url' => '/v1/refunds']);
 }
 
-/** Buttons of the pay page and the home page: the bank confirms a pending SEPA refund, or its webhooks go out again. */
-function refundAction(array $session, string $action, string $id): void
+/**
+ * Buttons of the pay page and the home page: the bank confirms a pending SEPA refund, or its webhooks go out again.
+ * $session is null for the refund of a subscription invoice, whose buttons answer with the home page.
+ */
+function refundAction(?array $session, string $action, string $id): void
 {
-    if ((loadRefund($id)['_session'] ?? null) !== $session['id']) {
+    $refund = loadRefund($id) ?? notFound();
+    if (($refund['_session'] ?? null) !== ($session['id'] ?? null)) {
         notFound();
+    }
+    if ($session === null) {
+        $hooks = hooksLock($id);
+        if ($action === 'refund_resend' && loadRefund($id)['_pending'] !== []) {
+            resendRefund($id);
+        }
+        flock($hooks, LOCK_UN);
+        home();
+        return;
     }
     // Waits for webhooks of this refund still on their way (the first ones go out after the API answer).
     $hooks = hooksLock($id); // held until the script ends
@@ -458,14 +493,14 @@ function resendRefund(string $id): ?array
 /** The Charge of a refunded PaymentIntent, as charge.refunded carries it (without the refunds list, as Stripe sends it by default). */
 function chargeObject(array $refund): array
 {
-    $session = load($refund['_session']) ?? [];
+    $paid = payable($refund['payment_intent']) ?? ['amount' => 0, 'metadata' => []];
     $refunded = refundedOf($refund['payment_intent']);
-    return ['id' => $refund['charge'], 'object' => 'charge', 'amount' => $session['amount_total'] ?? 0,
-        'amount_captured' => $session['amount_total'] ?? 0, 'amount_refunded' => $refunded, 'captured' => true, 'paid' => true,
-        'refunded' => $refunded >= ($session['amount_total'] ?? 0), 'status' => 'succeeded', 'currency' => $refund['currency'],
+    return ['id' => $refund['charge'], 'object' => 'charge', 'amount' => $paid['amount'],
+        'amount_captured' => $paid['amount'], 'amount_refunded' => $refunded, 'captured' => true, 'paid' => true,
+        'refunded' => $refunded >= $paid['amount'], 'status' => 'succeeded', 'currency' => $refund['currency'],
         'payment_intent' => $refund['payment_intent'], 'livemode' => false,
-        // Stripe copies the PaymentIntent's metadata (from Checkout) onto its Charge.
-        'metadata' => (object) ($session['metadata'] ?? [])];
+        // Stripe copies the PaymentIntent's metadata (from Checkout) onto its Charge; an invoice's PaymentIntent has none.
+        'metadata' => (object) $paid['metadata']];
 }
 
 function publicRefund(array $refund): array
@@ -475,14 +510,31 @@ function publicRefund(array $refund): array
     return $refund;
 }
 
-/** A PaymentIntent of a stored session, with the session's amount, currency and payment state over the fixture. */
-function intentOf(array $fixture, array $session): array
+/** A PaymentIntent the mock made, with its amount, currency and payment state over the fixture. */
+function intentOf(array $fixture, string $intent, array $paid): array
 {
-    $paid = $session['payment_status'] === 'paid';
-    return array_replace($fixture, ['id' => $session['payment_intent'], 'object' => 'payment_intent', 'amount' => $session['amount_total'],
-        'amount_received' => $paid ? $session['amount_total'] : 0, 'currency' => $session['currency'],
-        'status' => $paid ? 'succeeded' : 'processing', 'latest_charge' => chargeId((string) $session['payment_intent']),
-        'metadata' => $session['metadata']]);
+    return array_replace($fixture, ['id' => $intent, 'object' => 'payment_intent', 'amount' => $paid['amount'],
+        'amount_received' => $paid['paid'] ? $paid['amount'] : 0, 'currency' => $paid['currency'], 'livemode' => false,
+        'status' => $paid['paid'] ? 'succeeded' : ($paid['session'] !== null ? 'processing' : 'requires_payment_method'),
+        'latest_charge' => chargeId($intent), 'metadata' => (object) $paid['metadata']]);
+}
+
+/**
+ * What a PaymentIntent of the mock pays: a Checkout Session's payment or a subscription invoice; null for one it never made.
+ *
+ * @return array{session: ?string, invoice: ?string, amount: int, currency: string, paid: bool, sepa: bool, metadata: array}|null
+ */
+function payable(string $intent): ?array
+{
+    if (($session = sessionByIntent($intent)) !== null) {
+        return ['session' => $session['id'], 'invoice' => null, 'amount' => $session['amount_total'], 'currency' => $session['currency'],
+            'paid' => $session['payment_status'] === 'paid', 'sepa' => isSepa($session), 'metadata' => $session['metadata']];
+    }
+    if (($invoice = invoiceByIntent($intent)) !== null) {
+        return ['session' => null, 'invoice' => $invoice['id'], 'amount' => $invoice['amount_due'], 'currency' => $invoice['currency'],
+            'paid' => $invoice['status'] === 'paid', 'sepa' => false, 'metadata' => []];
+    }
+    return null;
 }
 
 function chargeId(string $intent): string
@@ -574,13 +626,20 @@ function stripeError(int $status, ?string $code, string $message, ?string $param
 /** A complete JSON answer, flushed, so the client is done before the mock goes on (with the webhooks). */
 function reply(int $status, array $json, array $headers = []): void
 {
-    $body = json_encode($json, JSON_UNESCAPED_SLASHES);
+    replyBody($status, (string) json_encode($json, JSON_UNESCAPED_SLASHES), $headers);
+}
+
+/** reply() of a body already encoded, e.g. the first answer that an Idempotency-Key replays. */
+function replyBody(int $status, string $body, array $headers = []): void
+{
     ignore_user_abort(true);
     http_response_code($status);
     header('Content-Type: application/json');
     header('Content-Length: ' . strlen($body));
     header('Connection: close');
     header('Stripe-Version: ' . API_VERSION);
+    // aFinaStripe times a subscription state by Stripe's clock, the response Date.
+    header('Date: ' . gmdate('D, d M Y H:i:s') . ' GMT');
     foreach ($headers as $header) {
         header($header);
     }
@@ -641,7 +700,8 @@ function home(): void
     header('Cache-Control: no-store');
     $refunds = allRefunds();
     echo head('Stripe Checkout (local mock)') . '<main class="box wide"><div class="mock">Stripe Checkout &middot; local mock</div>'
-        . '<p>Local Stripe Checkout mock of evo-saas-demo. Payments are opened by the shop and land on /pay/&lt;session id&gt;.</p>'
+        . '<p>Local Stripe Checkout mock of evo-saas-demo. Payments are opened by the shop and land on /pay/&lt;session id&gt;. '
+        . 'Subscriptions and their clock: <a href="/subscriptions" id="subscriptions">Subscriptions</a>.</p>'
         . '<h2 id="refunds">Refunds</h2>'
         . ($refunds === [] ? '<p class="note">No refund yet. Refunds are started from the order screen of the EVO manager.</p>'
             : implode('', array_map(static fn ($r) => refundRow($r, true), $refunds)))
@@ -652,12 +712,14 @@ function refundRow(array $refund, bool $withSession = false): string
 {
     $h = 'h';
     $id = $h($refund['id']);
-    $form = static fn (string $action, string $label, string $buttonId) => '<form method="post" action="/pay/' . $h($refund['_session'])
+    $target = ($refund['_session'] ?? null) !== null ? '/pay/' . $h($refund['_session']) : '/refunds/' . $id;
+    $form = static fn (string $action, string $label, string $buttonId) => '<form method="post" action="' . $target
         . '"><input type="hidden" name="action" value="' . $action . '"><input type="hidden" name="refund" value="' . $id . '">'
         . '<button id="' . $buttonId . '-' . $id . '">' . $label . '</button></form>';
     $html = '<div class="refund" data-refund="' . $id . '"><p><strong>' . $h(euros($refund['amount'], $refund['currency'])) . '</strong> '
         . '<span class="badge ' . $h($refund['status']) . '">' . $h($refund['status']) . '</span><br><code>' . $id . '</code>'
-        . ($withSession ? ' &middot; <a href="/pay/' . $h($refund['_session']) . '">' . $h($refund['payment_intent']) . '</a>' : '') . '</p>';
+        . ($withSession && ($refund['_session'] ?? null) !== null ? ' &middot; <a href="/pay/' . $h($refund['_session']) . '">' . $h($refund['payment_intent']) . '</a>' : '')
+        . (($refund['_invoice'] ?? null) !== null ? ' &middot; invoice ' . $h($refund['_invoice']) : '') . '</p>';
     if ($refund['_pending'] !== []) {
         $last = end($refund['_log']) ?: ['status' => 0];
         $html .= '<div class="status error">The shop has not confirmed ' . $h(json_decode($refund['_pending'][0]['body'], true)['type'] ?? '')
@@ -674,13 +736,14 @@ function head(string $title): string
     return '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
         . '<title>' . h($title) . '</title><style>'
         . 'body{font:16px/1.5 system-ui,sans-serif;background:#f6f9fc;color:#1a1f36;margin:0;display:grid;place-items:center;min-height:100vh}'
-        . '.box{background:#fff;border-radius:12px;box-shadow:0 8px 30px rgba(50,50,93,.12);padding:32px;width:min(420px,92vw);margin:24px 0}'
+        . '.box{background:#fff;border-radius:12px;box-shadow:0 8px 30px rgba(50,50,93,.12);padding:32px;width:min(420px,92vw);margin:24px 0;min-width:0;box-sizing:border-box;overflow-wrap:anywhere}'
         . '.box.wide{width:min(640px,92vw)}'
         . '.mock{font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:#635bff;font-weight:600}'
         . 'h1{font-size:28px;margin:.2em 0}h2{font-size:18px;margin:1.4em 0 .4em}.field{border:1px solid #e3e8ee;border-radius:6px;padding:10px 12px;margin:8px 0;color:#425466;font-family:ui-monospace,monospace}'
         . 'button{width:100%;padding:12px;border:0;border-radius:6px;background:#635bff;color:#fff;font-size:16px;font-weight:600;cursor:pointer;margin-top:12px}'
         . 'button.secondary{background:#e3e8ee;color:#1a1f36}.note{font-size:13px;color:#697386}.status{background:#f0f4ff;border-radius:6px;padding:10px;margin-top:12px}'
         . '.status.error{background:#fff4f4;color:#a1131a}.refund{border-top:1px solid #e3e8ee;padding:8px 0}code{font-size:13px}'
+        . 'form.inline{display:inline-block;margin-right:6px}form.inline button{width:auto;padding:8px 12px;font-size:14px}'
         . '.badge{font-size:12px;border-radius:4px;padding:1px 6px;background:#e3e8ee}.badge.succeeded{background:#d7f7c2;color:#05690d}.badge.pending{background:#fcedb9;color:#a82c00}'
         . '</style></head><body>';
 }

@@ -23,6 +23,7 @@ run it again at any time, it only does what is missing. `bin/demo.sh reset` star
 | Free sign-up | <http://localhost:8631/register/>: the confirmation mail arrives in Mailpit |
 | Store | <http://localhost:8631/store/>: preset packs, a RAW set, a course and a gift card, bought once; a demo reader pays a test order on the Stripe Checkout mock |
 | Stripe Checkout mock | <http://localhost:8634/>: the card page the store sends the reader to |
+| Stripe Billing mock | <http://localhost:8634/subscriptions>: subscriptions and their clock (**Advance period**, **Retry**, **Cancel at period end**) |
 | EVO manager | <http://localhost:8631/manager/>: `admin`, or `manager` (role Membership manager) |
 | Mailpit | <http://localhost:8635/>: confirmation and password reset mails, gift card codes |
 | MCP Inspector | <http://localhost:8636/> (link with token printed by `up`): the site's MCP tools as an AI agent sees them |
@@ -62,7 +63,9 @@ The stand grows in slices and uses only what the packages can do today. Tiers ha
 a tier is given by the membership manager (or `bin/demo.sh tier`), and the reader's next page view
 sees it, without signing in again. One-off purchases are here: a store with preset packs, a RAW set,
 a course and gift cards, paid by card on a local Stripe mock or with a gift card, refunded from the
-order screen. A pack or a RAW set pays out a download link, a course bought on its own opens its lessons, and a refund takes both back (`bin/demo.sh e2e`). Subscriptions come with a later slice.
+order screen. A pack or a RAW set pays out a download link, a course bought on its own opens its lessons, and a refund takes both back (`bin/demo.sh e2e`). The site does not sell subscriptions yet; the
+Stripe mock already bills them, with a clock to move them through renewals, and `bin/demo.sh billing` drives it
+through aFina and aFinaStripe the way the site will.
 
 ## Tiers
 
@@ -111,7 +114,7 @@ the level it needs and, for a visitor, a sign-in link back to it.
 | eMCP | MCP endpoint `/mcp/content` for AI agents, with its `evo.*` content tools |
 | [sCommerce](https://github.com/Seiger/sCommerce) 1.4 (with sGallery) | the store: Virtual products (no delivery, no stock), cart, checkout, orders `LENS-1001`..., the order's payments ledger, the order screen with **Refund** |
 | [aFina](https://github.com/elcreator/aFina) | payments for sCommerce: the card payment method, payments, refunds and their events, deliveries to the sCommerce ledger and to aVoucher |
-| [aFinaStripe](https://github.com/elcreator/aFinaStripe) | Stripe Checkout (`mode=payment`) and refunds, signed webhooks; here against the local mock |
+| [aFinaStripe](https://github.com/elcreator/aFinaStripe) | Stripe Checkout (`mode=payment`) and refunds, signed webhooks; Stripe Billing (Checkout `mode=subscription`, upgrade now, downgrade at the period end, cancel and resume), so far driven by `bin/demo.sh billing`; here against the local mock |
 | [aVoucher](https://github.com/elcreator/aVoucher) | gift cards: `GIFT-25` issues a code once paid, mails it, shows it on the thank-you page and in the account, and pays later orders as a payment method |
 | `evo-saas-demo/stand` (`docker/evo/demo-package`) | the stand's own glue: prices and benefits per level, the document groups each level opens, the sign-up confirmation mail, helpers for the templates, the store's catalogue, test orders for the demo readers |
 
@@ -123,7 +126,7 @@ All ports are bound to 127.0.0.1. `bin/demo.sh up` refuses to start when one of 
 |---|---|
 | 8631 | the site: pages, EVO manager, terminal at `/term/`, eMCP at `/mcp/content` |
 | 8632, 8633 | reserved for later slices |
-| 8634 | Stripe Checkout mock: the card page, in front of stripe-mock (`/v1`) |
+| 8634 | Stripe Checkout and Billing mock: the card page, the Subscriptions page, in front of stripe-mock (`/v1`) |
 | 8635 | Mailpit: every mail the site sends |
 | 8636, 8637 | MCP Inspector (official web UI) and its proxy |
 | 8638 | reserved (S3 storage for downloads) |
@@ -139,6 +142,9 @@ bin/demo.sh order --items PACK-GOLDEN-HOUR:1     # a store order as Jana, paid b
 bin/demo.sh order --items PACK-FILM-MONO:1 --giftcard latest   # paid with Jana's latest mailed gift card
 bin/demo.sh status LENS-1001                     # payments, ledger, refunds, gift cards of an order
 bin/demo.sh refund LENS-1001 2.00                # the admin refunds 2.00 EUR on the order screen (rest: all that is left)
+bin/demo.sh billing                              # a test subscription through aFina and the Billing mock: subscribe, upgrade, downgrade, renew, cancel
+bin/demo.sh subscribe price_gold_monthly         # a test subscription Checkout through aFina: open the printed pay page, press Subscribe
+bin/demo.sh clock sub_local_... advance_fail     # a button of the Subscriptions page (advance_paid, retry_paid, retry_fail, ...)
 bin/demo.sh reset         # delete the stand's data and secrets, then up again
 bin/demo.sh help          # everything else (seed, pin, down, destroy, compose ...)
 ```
@@ -248,7 +254,8 @@ What `bin/demo.sh verify` checks, and what to check by hand:
 - no page links or loads anything from another host (the Google button is the site's own
   `/asocialauth/google`);
 - the MCP Inspector lists the `evo.*` tools for both tokens; `/mcp/content` without a token is 401;
-- the store pages answer, the course page offers `COURSE-NIGHT`, the Stripe Checkout mock is up;
+- the store pages answer, the course page offers `COURSE-NIGHT`, the Stripe Checkout mock is up, its
+  Subscriptions page answers and its prices are in EUR;
 - each demo order is a test order, fully captured in the sCommerce ledger, paid by the expected
   method, with every aFina delivery succeeded; the refunded order has one refund, the same at aFina,
   at the Stripe mock and in the ledger, although the form was posted twice; only the Administrator
@@ -264,8 +271,36 @@ What `bin/demo.sh verify` checks, and what to check by hand:
 | Lesson videos | a local SVG poster and the lesson text; no external player |
 | Google sign-in | placeholder OAuth keys: the button reaches Google's authorization endpoint, which refuses the unknown client |
 | Stripe | [stripe-mock](https://github.com/stripe/stripe-mock) for the API, and a small Checkout page in front of it (`docker/stripe-checkout`): **Pay** completes the session and posts a signed `checkout.session.completed` to aFina; refunds post signed `refund.*` webhooks. The keys are generated fakes (`sk_test_demo...`, `whsec_demo...`) |
-| Card | the Checkout mock's page shows card 4242; nothing is charged |
-| Subscriptions | none yet: the tier buttons on the pricing page say "Coming soon" |
+| Card | the Checkout mock's page shows card 4242; nothing is charged. **Subscribe** also offers 4000 0000 0000 0341: it attaches and pays the first invoice, its later charges are declined |
+| Stripe Billing | the same mock keeps subscriptions, schedules, invoices and their payments, which stripe-mock has no state for; see below. The tier buttons on the pricing page still say "Coming soon" |
+
+### Stripe Billing mock
+
+`docker/stripe-checkout/billing.php` answers the Billing calls aFinaStripe makes; stripe-mock first checks
+the parameters of every write (names, types and enum values) and its 400 is the answer.
+
+- **Prices** (`prices.json`, EUR, VAT included): `price_silver_monthly` 6.90, `price_silver_yearly` 69.00,
+  `price_gold_monthly` 14.90, `price_gold_yearly` 149.00 (lookup keys `silver-monthly` ...).
+- **Checkout `mode=subscription`**: **Subscribe** on `/pay/<session>` starts the subscription with its first
+  invoice paid, by card 4242 or 4000 0000 0000 0341 (an upgrade on the latter is declined), and posts `customer.subscription.created`, `invoice.paid`, `checkout.session.completed`.
+  `POST /v1/checkout/sessions/<id>/expire` closes an open session (`checkout.session.expired`).
+- **Changes**: `POST /v1/subscriptions/<id>` with `proration_behavior=always_invoice` invoices the
+  prorated difference at once; with `payment_behavior=pending_if_incomplete` a declined charge leaves the
+  old price and a `pending_update` until the invoice is paid. A downgrade is a subscription schedule
+  (`from_subscription`, phases, release); `cancel_at_period_end`, `cancel_at`, `DELETE` (cancel now).
+- **The clock** (`/subscriptions`, or `bin/demo.sh clock`): each subscription runs on its own clock, as
+  with Stripe test clocks. **Advance period: paid / fail** ends the period: a subscription set to cancel
+  ends, otherwise the next period starts (at a scheduled price, if any) and its invoice is paid or declined
+  (`past_due`); the button decides, and puts the matching card on file. **Retry: paid / fail** tries the open invoices again; after the 4th declined attempt of a
+  renewal Stripe gives up and cancels. Periods may lie in the future; event and payment times are the
+  wall clock.
+- **Webhooks** of a subscription go out in order; one the site does not take holds the rest until
+  **Resend webhook**. **Resend the last webhook** posts the same event again (a duplicate).
+- `GET /subscriptions/<id>` is the JSON state for scripts; a refund of an invoice's PaymentIntent works
+  like one of a session's.
+
+Not modelled: trials, coupons, taxes, quantities other than 1 on the page, invoice items of
+`create_prorations`, customers and payment methods as API objects.
 
 ## Stand workarounds
 
@@ -314,8 +349,10 @@ nightly and by hand:
 
 - a fast job: `shellcheck`, the per-project secrets test, `docker compose config`, the links of
   README and docs, `sources.lock` and the stand package's unit tests;
+- the Stripe mock's tests: webhook resend, refunds, and Billing (`docker/stripe-checkout/tests/`, PHP
+  without Docker);
 - the stand job: `bin/demo.sh up` from a clean checkout on `ubuntu-latest` (PACKAGES=github), then
-  `bin/demo.sh verify`. On a failure it uploads the compose logs and the `verify` output as the
+  `bin/demo.sh verify` and `bin/demo.sh billing`. On a failure it uploads the compose logs and the `verify` output as the
   artifact `stand-logs`. No token is needed.
 
 ## For package developers

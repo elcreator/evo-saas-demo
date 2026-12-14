@@ -61,6 +61,8 @@ jobs:
         run: php docker/stripe-checkout/tests/webhook-retry-test.php
       - name: Stripe Checkout mock, refunds and their webhooks
         run: php docker/stripe-checkout/tests/refunds-test.php
+      - name: Stripe Billing mock, subscriptions and their clock
+        run: php docker/stripe-checkout/tests/billing-test.php
 
   stand:
     name: bin/demo.sh up, verify
@@ -75,6 +77,8 @@ jobs:
           echo "Stand up in $(( ($(date +%s) - start) / 60 )) min" >> "$GITHUB_STEP_SUMMARY"
       - name: bin/demo.sh verify
         run: bin/demo.sh verify
+      - name: bin/demo.sh billing (the Billing mock through aFina and aFinaStripe)
+        run: bin/demo.sh billing
       - name: Collect logs
         if: failure()
         run: |

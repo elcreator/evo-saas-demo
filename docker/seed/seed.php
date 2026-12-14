@@ -11,6 +11,12 @@
  *   verify                privateweb flags, the readers' levels, apaywall:check, no aPaywall
  *                         warnings, the site settings, the MCP tokens
  *   e2e                   scenarios 11, 13, 14: download link, course bought once, refund revokes both
+ *   billing               the Stripe Billing mock through aFina's RecurringPayments and aFinaStripe: subscribe,
+ *                         upgrade, downgrade, the clock, cancel (a fresh subscriber each run)
+ *   subscribe [PRICE]     a subscription Checkout through aFina (price_silver_monthly by default): prints
+ *                         the mock's pay page to finish by hand
+ *   clock SUB ACTION      a button of the mock's Subscriptions page for subscription SUB: advance_paid,
+ *                         advance_fail, retry_paid, retry_fail, cancel_at_period_end, keep, resend, replay
  *   tier EMAIL LEVEL      give a reader a level of aPaywall's `levels` (free|silver|gold here):
  *                         \UserManager::setGroups with the reader's full group list
  *   level EMAIL           a reader's level code (verify saves it before it changes the level)
@@ -1762,6 +1768,167 @@ function e2e(): bool
     return $ok;
 }
 
+/** The mock's state of a subscription: its public form, card, webhook log and invoices (GET /subscriptions/{id}). */
+function mockSubscription(string $sub): array
+{
+    $r = http('GET', checkoutMock() . "/subscriptions/$sub");
+    return $r['status'] === 200 ? (array) $r['json'] : fail("Billing mock: no subscription $sub (HTTP {$r['status']})");
+}
+
+/** A button of the mock's Subscriptions page: advance_paid|advance_fail|retry_paid|retry_fail|cancel_at_period_end|keep|resend|replay. */
+function mockClock(string $sub, string $action): array
+{
+    $r = http('POST', checkoutMock() . "/subscriptions/$sub", ['Content-Type: application/x-www-form-urlencoded'], http_build_query(['action' => $action]));
+    $r['status'] === 200 || fail("Billing mock: $action on $sub answered HTTP {$r['status']}");
+    preg_match('~<div class="status" id="note">([^<]*)</div>~', $r['body'], $m);
+    say('  Stripe mock: ' . str_replace('_', ' ', $action) . ($m ? ': ' . html_entity_decode($m[1], ENT_QUOTES) : ''));
+    return mockSubscription($sub);
+}
+
+/**
+ * SAAS03: the Billing mock through aFina's RecurringPayments and aFinaStripe as the site will call them: a subscription
+ * Checkout paid on the mock, an upgrade now, a downgrade at the period end, the clock (a renewal paid, one declined and
+ * retried), cancel at the period end and back, a duplicate webhook, cancel now. Every webhook must be taken, and the
+ * states and invoices aFina records must match the mock's. A fresh subscriber ref per run; nothing else is touched.
+ */
+function stepBilling(): void
+{
+    $ok = true;
+    $line = static function (bool $good, string $what) use (&$ok): void {
+        say(($good ? '  ok    ' : '  FAIL  ') . $what);
+        $ok = $good && $ok;
+    };
+    [$stripe, $context] = recurring();
+    $billing = app(\Elcreator\aFina\Finance\Subscriptions\RecurringPayments::class);
+    $states = app(\Elcreator\aFina\Finance\Subscriptions\SubscriptionStates::class);
+    $run = 'saas03-' . base_convert((string) time(), 10, 36);
+    $sub = '';
+    $state = static function () use (&$sub, $states, $stripe) {
+        return $states->find($stripe->id(), $sub);
+    };
+    // The web container takes the webhooks; aFina's state follows within seconds.
+    $until = static fn (callable $probe) => waitFor($probe, 30, 1);
+    // The mock answers an API call first and posts its webhooks after: wait for exactly these events, in this order, each taken.
+    $taken = static function (int $from, string ...$events) use (&$sub, $line): int {
+        $mock = waitFor(static fn () => ($m = mockSubscription($sub))['undelivered'] === 0 && count($m['log']) >= $from + count($events) ? $m : null, 20, 1)
+            ?? mockSubscription($sub);
+        $new = array_slice($mock['log'], $from);
+        $line(array_column($new, 'event') === $events && array_filter($new, static fn ($h) => $h['status'] !== 200) === [],
+            'webhooks taken: ' . (implode(', ', array_map(static fn ($h) => "{$h['event']} {$h['status']}", $new)) ?: 'none') . (array_column($new, 'event') === $events ? '' : '; expected ' . implode(', ', $events)));
+        return count($mock['log']);
+    };
+    $paid = static function () use (&$sub, $stripe): array {
+        return db()->table('afina_subscription_invoices as i')->join('afina_payments as p', 'p.id', '=', 'i.payment_id')
+            ->where('i.connection_id', $stripe->id())->where('i.subscription_ref', $sub)->orderBy('i.id')->pluck('p.amount_minor', 'i.invoice_ref')
+            ->map(static fn ($minor) => (int) $minor)->all();
+    };
+    $ok200 = \Elcreator\aFina\Finance\Data\OutcomeStatus::CONFIRMED;
+    // aFina orders states by Stripe's clock in whole seconds; a person never acts twice in one second either.
+    $pause = static fn () => sleep(1);
+
+    say("== Subscribe: Silver monthly through Checkout (subscriber $run)");
+    $checkout = $billing->checkout($context(), $run, 'price_silver_monthly', publicUrl() . '/account/?subscribed=1', publicUrl() . '/pricing/', "$run-checkout");
+    $line($checkout->status === \Elcreator\aFina\Finance\Data\OutcomeStatus::PENDING && str_starts_with((string) $checkout->redirectUrl, checkoutMockPublic() . '/pay/cs_test_'),
+        "checkout: {$checkout->status->value}, the reader goes to {$checkout->redirectUrl}");
+    $session = (string) $checkout->checkoutRef;
+    $back = http('POST', checkoutMock() . "/pay/$session", ['Content-Type: application/x-www-form-urlencoded'], 'action=pay');
+    $sub = (string) (http('GET', checkoutMock() . "/sessions/$session")['json']['subscription'] ?? '');
+    $line($back['status'] === 303 && ($back['headers']['location'] ?? '') === publicUrl() . '/account/?subscribed=1' && $sub !== '',
+        "Subscribe on the mock: subscription $sub, back to " . ($back['headers']['location'] ?? '-'));
+    $seen = $taken(0, 'customer.subscription.created', 'invoice.paid', 'checkout.session.completed');
+    $s = $until(static fn () => ($s = $state()) !== null && $s->status === 'active' ? $s : null);
+    $line($s !== null && $s->priceRef === 'price_silver_monthly' && $s->localRef === $run && $s->planRef === 'prod_silver',
+        'aFina holds it: ' . ($s === null ? 'nothing' : "{$s->status}, {$s->priceRef}, {$s->currentPeriodStart} - {$s->currentPeriodEnd}"));
+    $line(array_values($until($paid) ?? []) === [690], 'its first invoice is an aFina payment of 6.90 EUR');
+
+    say('== Upgrade to Gold now');
+    $pause();
+    $r = $billing->changePriceNow($context(), $sub, 'price_gold_monthly', "$run-up");
+    $line($r->status === $ok200 && $r->state?->priceRef === 'price_gold_monthly' && $r->state->currentPeriodEnd === $s->currentPeriodEnd,
+        "changePriceNow: {$r->status->value}, " . ($r->state?->priceRef ?? '-') . ', the renewal date kept');
+    $top = $until(static fn () => count($paid()) === 2 ? array_values($paid())[1] : null);
+    $line($top !== null && $top > 0 && $top < 1490, "the prorated top-up is paid: $top cents");
+    $seen = $taken($seen, 'invoice.paid', 'customer.subscription.updated');
+
+    say('== Downgrade to Silver at the period end');
+    $pause();
+    $r = $billing->schedulePriceChange($context(), $sub, 'price_silver_monthly', "$run-down");
+    $line($r->status === $ok200 && $r->state?->priceRef === 'price_gold_monthly' && $r->state->pendingChange?->priceRef === 'price_silver_monthly'
+        && $r->state->pendingChange->effectiveAt === $s->currentPeriodEnd, "schedulePriceChange: {$r->status->value}, Gold until {$s->currentPeriodEnd}, then "
+        . ($r->state?->pendingChange?->priceRef ?? '-'));
+    $seen = $taken($seen, 'customer.subscription.updated');
+
+    say('== The clock: Advance period (paid)');
+    $pause();
+    mockClock($sub, 'advance_paid');
+    $renewed = $until(static fn () => ($x = $state()) !== null && $x->currentPeriodStart === $s->currentPeriodEnd ? $x : null);
+    $line($renewed !== null && $renewed->priceRef === 'price_silver_monthly' && $renewed->pendingChange === null && $renewed->status === 'active',
+        'the next period at the scheduled Silver price: ' . ($renewed === null ? 'not seen' : "{$renewed->priceRef}, {$renewed->currentPeriodStart} - {$renewed->currentPeriodEnd}"));
+    $line(($until(static fn () => count($paid()) === 3 ? array_values($paid())[2] : null)) === 690, 'the renewal is an aFina payment of 6.90 EUR');
+    $seen = $taken($seen, 'customer.subscription.updated', 'invoice.paid');
+
+    say('== Cancel at the period end, then take it back');
+    $pause();
+    $r = $billing->cancel($context(), $sub, true, "$run-cancel");
+    $line($r->status === $ok200 && $r->state?->cancelAtPeriodEnd === true && $r->state->status === 'active', "cancel at the period end: {$r->status->value}, still active");
+    $pause();
+    $r = $billing->resume($context(), $sub, "$run-resume");
+    $line($r->status === $ok200 && $r->state?->cancelAtPeriodEnd === false, "resume: {$r->status->value}, nothing set to cancel");
+    // aFinaStripe releases the downgrade's schedule before it sets the cancel: three updates.
+    $seen = $taken($seen, 'customer.subscription.updated', 'customer.subscription.updated', 'customer.subscription.updated');
+
+    say('== The clock: Advance period (declined), then Retry (paid)');
+    $pause();
+    mockClock($sub, 'advance_fail');
+    $line(($until(static fn () => $state()?->status === 'past_due' ? true : null)) === true, 'aFina sees it past_due');
+    $failed = db()->table('afina_subscription_invoices')->where('connection_id', $stripe->id())->where('subscription_ref', $sub)->whereNull('payment_id')->count();
+    $line($failed === 1, "the declined renewal is recorded without a payment ($failed open invoice)");
+    $seen = $taken($seen, 'customer.subscription.updated', 'invoice.payment_failed');
+    $pause();
+    mockClock($sub, 'retry_paid');
+    $line(($until(static fn () => $state()?->status === 'active' && count($paid()) === 4 ? true : null)) === true, 'Retry paid: active again, the invoice paid');
+    $seen = $taken($seen, 'invoice.paid', 'customer.subscription.updated');
+
+    say('== A webhook delivered twice');
+    $before = [$states->revision($stripe->id(), $sub), count($paid())];
+    $pause();
+    mockClock($sub, 'replay');
+    $seen = $taken($seen, 'customer.subscription.updated');
+    sleep(2);
+    $line([$states->revision($stripe->id(), $sub), count($paid())] === $before, 'the duplicate changes nothing (state revision and payments as before)');
+
+    say('== Cancel now');
+    $pause();
+    $r = $billing->cancel($context(), $sub, false, "$run-end");
+    $line($r->status === $ok200 && $r->state?->status === 'canceled', "cancel now: {$r->status->value}, " . ($r->state?->status ?? '-'));
+    $taken($seen, 'customer.subscription.deleted');
+    $read = $billing->subscription($context(), $sub);
+    $line($read->status === 'canceled' && $read->canceledAt !== null, "a fresh read agrees: {$read->status} at {$read->canceledAt}");
+
+    $ok || fail('a Billing check failed; see above');
+    say("All Billing checks passed. The subscription is on the mock's Subscriptions page: " . checkoutMockPublic() . "/subscriptions#$sub");
+}
+
+/** @return array{0: \Elcreator\aFina\Connections\Connection, 1: \Closure(): \Elcreator\aFina\Finance\Data\ExecutionContext} the Stripe test connection, a context per call */
+function recurring(): array
+{
+    $stripe = connections()->get((string) (state()['connections']['stripe']['id'] ?? fail('no Stripe test connection: run bin/demo.sh seed')));
+    return [$stripe, static fn () => new \Elcreator\aFina\Finance\Data\ExecutionContext('test', $stripe->id(), $stripe->accountKey(), (string) \Illuminate\Support\Str::uuid())];
+}
+
+/** A subscription Checkout through aFina for a fresh test subscriber, to finish by hand on the mock's pay page. */
+function stepSubscribe(string $price): void
+{
+    preg_match('~^price_[a-z_]+$~', $price) || fail('PRICE is like price_gold_monthly');
+    [, $context] = recurring();
+    $run = 'manual-' . base_convert((string) time(), 10, 36);
+    $checkout = app(\Elcreator\aFina\Finance\Subscriptions\RecurringPayments::class)
+        ->checkout($context(), $run, $price, publicUrl() . '/account/?subscribed=1', publicUrl() . '/pricing/', "$run-checkout");
+    $checkout->status === \Elcreator\aFina\Finance\Data\OutcomeStatus::PENDING || fail('aFina did not open the checkout: ' . ($checkout->errorCode ?? $checkout->status->value));
+    say("Subscriber $run: open {$checkout->redirectUrl} and press Subscribe.");
+    say('Its clock is then on ' . checkoutMockPublic() . '/subscriptions');
+}
+
 function parseOrderOptions(array $args): array
 {
     $spec = ['reader' => 'jana', 'method' => 'card', 'items' => [['PACK-GOLDEN-HOUR', 1]]];
@@ -1828,6 +1995,8 @@ if ($action === 'step') {
         'products' => stepProducts(),
         'inspect' => stepInspect($args[0]),
         'release-holds' => stepReleaseHolds($args[0]),
+        'billing' => stepBilling(),
+        'subscribe' => stepSubscribe($args[0]),
         default => fail('unknown step ' . ($argv[2] ?? '')),
     };
     exit(0);
@@ -1898,6 +2067,23 @@ switch ($action) {
         e2e() || fail('an e2e check failed; see above');
         exit(0);
 
+    case 'billing':
+        step('billing');
+        exit(0);
+
+    case 'subscribe':
+        step('subscribe', $argv[2] ?? 'price_silver_monthly');
+        exit(0);
+
+    case 'clock':
+        $sub = $argv[2] ?? fail('usage: clock SUB ACTION');
+        $state = mockClock($sub, $argv[3] ?? fail('usage: clock SUB ACTION'));
+        $s = $state['subscription'];
+        say(sprintf('%s %s %s, %s - %s%s; card %s; %d webhook(s) waiting', $s['id'], $s['status'], $s['items']['data'][0]['price']['id'],
+            gmdate('Y-m-d', $s['items']['data'][0]['current_period_start']), gmdate('Y-m-d', $s['items']['data'][0]['current_period_end']),
+            $s['cancel_at_period_end'] ? ', cancels at the period end' : '', $state['card'], $state['undelivered']));
+        exit(0);
+
     case 'order':
         $number = storeOrder(parseOrderOptions(array_slice($argv, 2)), nextKey());
         report(inspect($number));
@@ -1941,4 +2127,4 @@ switch ($action) {
         exit(0);
 }
 
-fail('usage: seed.php seed|verify|e2e|tier|level|tokens|page-id|clear-cache|order|status|refund');
+fail('usage: seed.php seed|verify|e2e|billing|subscribe|clock|tier|level|tokens|page-id|clear-cache|order|status|refund');
