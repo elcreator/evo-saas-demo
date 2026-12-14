@@ -354,5 +354,21 @@ check($status === 200 && $swappedItem['current_period_end'] > time() + 360 * 864
     && $invoice['amount_due'] === 14900 - 690 && charged($invoice)['amount'] === 14900 && charged($invoice)['period']['end'] === $swappedItem['current_period_end'],
     'monthly to yearly: a new yearly period, the full new price less the unused old time');
 
+// A pending update that expired is dropped before a retry can pay it.
+[, $late] = subscribe('price_silver_monthly', 'R2');
+press($late, 'advance_fail');
+press($late, 'retry_fail');
+[, $lateItem] = sub($late);
+api('POST', "/v1/subscriptions/$late", ['items' => [['id' => $lateItem['items']['data'][0]['id'], 'price' => 'price_gold_monthly', 'quantity' => 1]],
+    'proration_behavior' => 'always_invoice', 'payment_behavior' => 'pending_if_incomplete'], 'late-1');
+$stored = stored($late);
+tweak($late, ['pending_update' => ['expires_at' => time() - 60] + $stored['pending_update']]);
+forgetHooks();
+press($late, 'retry_paid');
+[, $after] = sub($late);
+check($after['items']['data'][0]['price']['id'] === 'price_silver_monthly' && $after['pending_update'] === null
+    && in_array('customer.subscription.pending_update_expired', types(hooks()), true) && !in_array('customer.subscription.pending_update_applied', types(hooks()), true),
+    'a retry after the pending update expired does not apply it');
+
 
 finish();

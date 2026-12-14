@@ -682,11 +682,7 @@ function advance(array $sub, bool $pays): string
     $sub['clock'] = $end;
     $sub['clock_at'] = time();
     if ($sub['pending_update'] !== null) {
-        // Its invoice was not paid in time: Stripe drops the update and voids the invoice.
-        $stale = invoice($sub['pending_update']['invoice']);
-        saveInvoice(['status' => 'void', 'voided_at' => time(), 'next_payment_attempt' => null] + $stale);
-        $sub['pending_update'] = null;
-        $events[] = event('customer.subscription.pending_update_expired', publicSubscription($sub));
+        $events[] = dropPendingUpdate($sub);
     }
     if ($sub['cancel_at_period_end'] || ($sub['cancel_at'] !== null && $sub['cancel_at'] <= $end)) {
         $sub = ended($sub);
@@ -723,6 +719,15 @@ function advance(array $sub, bool $pays): string
     return $paid ? 'Renewed: the new period is paid.' : 'The renewal was declined: past_due, the invoice stays open.';
 }
 
+/** Its invoice was not paid in time: Stripe drops the update and voids the invoice. @return array{type: string, body: string} the event */
+function dropPendingUpdate(array &$sub): array
+{
+    $stale = invoice($sub['pending_update']['invoice']);
+    saveInvoice(['status' => 'void', 'voided_at' => time(), 'next_payment_attempt' => null] + $stale);
+    $sub['pending_update'] = null;
+    return event('customer.subscription.pending_update_expired', publicSubscription($sub));
+}
+
 /**
  * Stripe tries the open invoices again, oldest first: "paid" as after the customer gave a working card (4242),
  * "fail" as the declining one. A paid update invoice applies its pending update; after BILLING_ATTEMPTS failed
@@ -730,13 +735,17 @@ function advance(array $sub, bool $pays): string
  */
 function retry(array $sub, bool $pays): string
 {
+    $events = [];
+    if ($sub['pending_update'] !== null && clockOf($sub) >= $sub['pending_update']['expires_at']) {
+        $events[] = dropPendingUpdate($sub);
+    }
     $open = array_values(array_filter(allOf('in_local_'), static fn ($i) => $i['subscription'] === $sub['id'] && $i['status'] === 'open'));
     usort($open, static fn ($a, $b) => $a['_seq'] <=> $b['_seq']);
     if ($open === [] || $sub['status'] === 'canceled') {
+        $events === [] || saveSubscription($sub, $events);
         return 'No open invoice to retry.';
     }
     $sub['card'] = $pays ? '4242' : '0341';
-    $events = [];
     $gaveUp = false;
     foreach ($open as $invoice) {
         $paid = attempt($invoice, $pays);
