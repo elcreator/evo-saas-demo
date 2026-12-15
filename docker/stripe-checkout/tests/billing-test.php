@@ -286,6 +286,21 @@ check(str_contains($page, 'id="expired"') && !str_contains($page, 'id="pay"') &&
 request('POST', "/pay/{$done['id']}", ['action' => 'pay']);
 [$status] = api('POST', "/v1/checkout/sessions/{$done['id']}/expire", []);
 check($status === 400, 'a completed session cannot be expired');
+// The expiry event is stored with the session before the answer, and a payment session's page can resend it.
+session('cs_exp_resend', false, ['log' => []]);
+aFinaAnswers(500);
+forgetHooks();
+api('POST', '/v1/checkout/sessions/cs_exp_resend/expire', [], 'exp-3');
+$failed = hooksUntil(1);
+$atDelivery = storedAtDelivery('cs_exp_resend');
+[, , $page] = request('GET', '/pay/cs_exp_resend');
+aFinaAnswers(200);
+forgetHooks();
+request('POST', '/pay/cs_exp_resend', ['action' => 'resend']);
+$resent = hooksUntil(1);
+check(($atDelivery['pending']['type'] ?? '') === 'checkout.session.expired' && str_contains($page, 'id="expired"') && str_contains($page, 'id="resend"')
+    && ($resent[0]['id'] ?? '') === ($failed[0]['id'] ?? 'x') && ($resent[0]['type'] ?? '') === 'checkout.session.expired' && (stored('cs_exp_resend')['webhook_ok'] ?? null) === true,
+    'an undelivered expiry is stored before the answer and its page resends the same event');
 
 echo "Webhooks the site did not take:\n";
 forgetHooks();
@@ -344,6 +359,7 @@ function tweak(string $id, array $fields): void
 
 // A change between a monthly and a yearly price starts a new period at the new interval, charged in full.
 [, $swap] = subscribe('price_silver_monthly', 'R1');
+tweak($swap, ['start_date' => time() - 40 * 86400]);
 [, $before] = sub($swap);
 forgetHooks();
 [$status, $swapped] = api('POST', "/v1/subscriptions/$swap", ['items' => [['id' => $before['items']['data'][0]['id'], 'price' => 'price_gold_yearly', 'quantity' => 1]],
@@ -353,6 +369,7 @@ $swappedItem = $swapped['items']['data'][0];
 check($status === 200 && $swappedItem['current_period_end'] > time() + 360 * 86400 && $swappedItem['current_period_start'] >= time() - 5
     && $invoice['amount_due'] === 14900 - 690 && charged($invoice)['amount'] === 14900 && charged($invoice)['period']['end'] === $swappedItem['current_period_end'],
     'monthly to yearly: a new yearly period, the full new price less the unused old time');
+check($swapped['billing_cycle_anchor'] === $swappedItem['current_period_start'], 'the interval change moves billing_cycle_anchor to the new period start');
 
 // A pending update that expired is dropped before a retry can pay it.
 [, $late] = subscribe('price_silver_monthly', 'R2');

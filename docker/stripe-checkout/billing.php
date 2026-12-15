@@ -245,7 +245,7 @@ function billingWrite(string $public, string $path, string $method, array $param
     if ($method === 'POST' && preg_match('~^/v1/checkout/sessions/(cs_[A-Za-z0-9_]+)/expire$~', $path, $m)) {
         $session = expireSession($m[1]);
         return [200, publicSession($session), static function () use ($session): void {
-            post($session, sessionEvent('checkout.session.expired', $session));
+            post($session, $session['pending']);
         }];
     }
     if (preg_match('~^/v1/subscriptions/([A-Za-z0-9_]+)$~', $path, $m)) {
@@ -312,6 +312,9 @@ function expireSession(string $id): array
         $session = load($id);
         $session['status'] === 'open' || throw BillingError::of(400, null, "Only Checkout Sessions with a status of 'open' can be expired. This session has a status of '{$session['status']}'.");
         $session['status'] = 'expired';
+        // Stored with the session before the answer, so a mock that stops before delivering can still resend it.
+        $session['pending'] = sessionEvent('checkout.session.expired', $session);
+        $session['webhook_ok'] = false;
         save($session);
         return $session;
     } finally {
@@ -962,7 +965,7 @@ function publicSubscription(array $sub, array $expand = []): array
         'id' => $sub['id'],
         'object' => 'subscription',
         'application' => null,
-        'billing_cycle_anchor' => $sub['start_date'],
+        'billing_cycle_anchor' => $sub['anchor'] ?? $sub['start_date'],
         'cancel_at' => $sub['cancel_at'],
         'cancel_at_period_end' => $sub['cancel_at_period_end'],
         'canceled_at' => $sub['canceled_at'],

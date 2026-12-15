@@ -671,6 +671,9 @@ function page(array $session, ?array $result = null, string $error = ''): void
             . '<form method="post"><input type="hidden" name="action" value="cancel"><button class="secondary" id="cancel">Cancel and return to the shop</button></form>';
     } elseif ($session['status'] === 'expired') {
         echo '<div class="status" id="expired">This Checkout Session has expired. Nothing was charged.</div>';
+        if (!delivered($session)) {
+            echo '<form method="post"><input type="hidden" name="action" value="resend"><button id="resend">Resend webhook</button></form>';
+        }
     } elseif (!delivered($session)) {
         $last = end($session['log']) ?: ['status' => 0];
         echo '<div class="status error" id="undelivered">The shop has not confirmed the webhook ' . $h($session['pending']['type'] ?? '')
