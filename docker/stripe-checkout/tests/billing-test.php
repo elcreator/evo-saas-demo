@@ -411,4 +411,20 @@ $renewed = array_values(array_filter($renewal, static fn ($h) => $h['type'] === 
 check($renewed['amount_due'] === 0 && $renewed['starting_balance'] === -$credit && $renewed['ending_balance'] === -$credit + 690 && $cus2['balance'] === -$credit + 690,
     'the next renewal uses the credit: amount due 0, the rest carries on');
 
+// A declined update invoice that used credit gives it back when the update expires and the invoice is voided.
+[, $back] = subscribe('price_silver_monthly', 'R6');
+press($back, 'advance_fail');
+press($back, 'retry_fail');
+[, $b0] = sub($back);
+file_put_contents("$work/store/cbal_" . md5($b0['customer']) . '.json', json_encode(['customer' => $b0['customer'], 'balance' => -100, 'transactions' => []]));
+forgetHooks();
+api('POST', "/v1/subscriptions/$back", ['items' => [['id' => $b0['items']['data'][0]['id'], 'price' => 'price_gold_monthly', 'quantity' => 1]],
+    'proration_behavior' => 'always_invoice', 'payment_behavior' => 'pending_if_incomplete'], 'back-1');
+[, $mid] = api('GET', "/v1/customers/{$b0['customer']}");
+$stored = stored($back);
+tweak($back, ['pending_update' => ['expires_at' => time() - 60] + $stored['pending_update']]);
+press($back, 'retry_paid');
+[, $end] = api('GET', "/v1/customers/{$b0['customer']}");
+check($mid['balance'] === 0 && $end['balance'] === -100, 'a voided update invoice returns the credit it used');
+
 finish();

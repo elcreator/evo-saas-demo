@@ -735,6 +735,10 @@ function dropPendingUpdate(array &$sub): array
 {
     $stale = invoice($sub['pending_update']['invoice']);
     saveInvoice(['status' => 'void', 'voided_at' => time(), 'next_payment_attempt' => null] + $stale);
+    // A voided invoice gives back the credit it used.
+    if ($stale['total'] >= 0 && ($stale['ending_balance'] ?? 0) > ($stale['starting_balance'] ?? 0)) {
+        moveBalance($stale['customer'], ($stale['starting_balance'] ?? 0) - $stale['ending_balance'], 'invoice_voided');
+    }
     $sub['pending_update'] = null;
     return event('customer.subscription.pending_update_expired', publicSubscription($sub));
 }
@@ -1108,17 +1112,27 @@ function newInvoice(array $sub, string $reason, array $lines): array
  */
 function useBalance(string $customer, int $total): array
 {
-    $file = STORE . '/cbal_' . md5($customer) . '.json';
-    $record = is_file($file) ? json_decode((string) file_get_contents($file), true) : ['customer' => $customer, 'balance' => 0, 'transactions' => []];
-    $start = $record['balance'];
+    $start = moveBalance($customer, 0, '');
     $change = $total < 0 ? $total : min($total, max(0, -$start));
     if ($change !== 0) {
-        $record['balance'] = $start + $change;
-        $record['transactions'][] = ['id' => 'cbtxn_local_' . bin2hex(random_bytes(12)), 'object' => 'customer_balance_transaction', 'amount' => $change,
-            'ending_balance' => $record['balance'], 'type' => $total < 0 ? 'adjustment' : 'applied_to_invoice', 'created' => time()];
-        writeJson($file, $record);
+        moveBalance($customer, $change, $total < 0 ? 'adjustment' : 'applied_to_invoice');
     }
     return [$start, $start + $change, $total < 0 ? 0 : $total - $change];
+}
+
+/** Adds $amount to the customer balance as one balance transaction (none for 0). @return int the balance before */
+function moveBalance(string $customer, int $amount, string $type): int
+{
+    $file = STORE . '/cbal_' . md5($customer) . '.json';
+    $record = is_file($file) ? json_decode((string) file_get_contents($file), true) : ['customer' => $customer, 'balance' => 0, 'transactions' => []];
+    $before = $record['balance'];
+    if ($amount !== 0) {
+        $record['balance'] = $before + $amount;
+        $record['transactions'][] = ['id' => 'cbtxn_local_' . bin2hex(random_bytes(12)), 'object' => 'customer_balance_transaction', 'amount' => $amount,
+            'ending_balance' => $record['balance'], 'type' => $type, 'created' => time()];
+        writeJson($file, $record);
+    }
+    return $before;
 }
 
 function line(array $sub, string $price, int $quantity, int $amount, int $start, int $end, bool $proration): array
