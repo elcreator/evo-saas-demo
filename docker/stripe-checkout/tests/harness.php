@@ -107,6 +107,30 @@ function request(string $method, string $path, array $form = [], array $headers 
     return [$status, $names['location'] ?? '', substr($response, $size), $names];
 }
 
+/** @return array{0: int, 1: array, 2: array<string, string>} status, JSON, headers of a Stripe API call */
+function api(string $method, string $path, array $form = [], ?string $key = null, bool $auth = true): array
+{
+    $headers = array_values(array_filter([$auth ? 'Authorization: Bearer sk_test_unit' : null, $key !== null ? "Idempotency-Key: $key" : null]));
+    [$status, , $body, $names] = request($method, $path, $form, $headers);
+    return [$status, json_decode($body, true) ?? [], $names];
+}
+
+/** Waits until aFina got $count webhooks in all; returns them. */
+function hooksUntil(int $count): array
+{
+    for ($i = 0; $i < 100 && count(hooks()) < $count; $i++) {
+        usleep(100000);
+    }
+    return hooks();
+}
+
+/** The body stripe-mock refuses the next writes with (400), as for a parameter Stripe does not know; null: it takes them. */
+function stripeMockRefuses(?string $body): void
+{
+    global $work;
+    $body === null ? @unlink("$work/stub/validate-error") : file_put_contents("$work/stub/validate-error", $body);
+}
+
 function freePort(): int
 {
     $socket = stream_socket_server('tcp://127.0.0.1:0');

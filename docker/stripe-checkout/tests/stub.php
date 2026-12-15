@@ -27,6 +27,11 @@ if ($path === '/v1/payment_methods') {
     }
     http_response_code((int) $status);
     echo '{}';
+} elseif (str_starts_with($path, '/v1/')) {
+    // stripe-mock's check of a billing write: $STUB_DIR/validate-error makes it refuse with that body.
+    $refusal = (string) @file_get_contents("$dir/validate-error");
+    $refusal !== '' ? http_response_code(400) : null;
+    echo $refusal !== '' ? $refusal : '{}';
 } else {
     http_response_code(404);
 }

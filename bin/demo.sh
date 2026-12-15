@@ -10,6 +10,8 @@
 #                           the store's demo orders, their payments and refunds, the mailed gift card
 #   bin/demo.sh e2e         scenarios 11, 13, 14 on the running stand: a pack's download link, a course bought
 #                           once, the refund taking both back (places and refunds test orders)
+#   bin/demo.sh billing     the Stripe Billing mock through aFina and aFinaStripe: a subscription checkout,
+#                           upgrade, downgrade, the clock, cancel (a fresh test subscriber each run)
 #   bin/demo.sh credentials print the stand-local sign-ins and tokens
 #   bin/demo.sh pin         move docker/evo/sources.lock to the current head of every package
 #   bin/demo.sh down        stop the stand (volumes and secrets stay)
@@ -24,6 +26,10 @@
 #   bin/demo.sh status ORDER                  payment, ledger, refunds, gift cards and deliveries of ORDER
 #   bin/demo.sh refund ORDER [AMOUNT|rest] [--twice]
 #                                             the admin refunds the card payment on the order screen
+#   bin/demo.sh subscribe [price_silver_monthly|price_silver_yearly|price_gold_monthly|price_gold_yearly]
+#                                             a test subscription Checkout through aFina: prints the pay page
+#   bin/demo.sh clock SUB advance_paid|advance_fail|retry_paid|retry_fail|cancel_at_period_end|keep|resend|replay
+#                                             a button of the Billing mock's Subscriptions page
 #   bin/demo.sh compose ...                   any docker compose command on this project
 #
 # Settings live in .env (copied from .env.example on first run); the environment wins over .env,
@@ -249,6 +255,9 @@ verify_urls() {
     check_url "course for sale" "$site$course" "data-course-product=\"COURSE-NIGHT\""
     check_url "cart (uncached, CSRF token)" "$site/cart/" "csrf-token"
     check_url "Stripe Checkout mock" "http://localhost:$(port DEMO_STRIPE_CHECKOUT_PORT 8634)/health" "ok"
+    check_url "Billing mock: subscriptions" "http://localhost:$(port DEMO_STRIPE_CHECKOUT_PORT 8634)/subscriptions" "Subscriptions"
+    check_url "Billing mock: prices (EUR)" "http://localhost:$(port DEMO_STRIPE_CHECKOUT_PORT 8634)/v1/prices/price_gold_monthly" '"unit_amount":1490' \
+        -H "Authorization: Bearer $(cat "$secrets/stripe_secret_key")"
 }
 
 expect_page() { # $1 label, $2 page (fetch output), $3 HTTP code, $4 ad slots, then +TEXT (must contain) or -TEXT (must not)
@@ -385,7 +394,8 @@ verify_level_change() { # bin/demo.sh tier on a signed-in reader: the same sessi
 
 # A page without what depends on the reader: aPaywall's ad slots and the header's account links.
 without_reader() { perl -0pe 's#<aside class="paywall-ad.*?</aside>##gs; s#(<div class="masthead__tools">).*?(</div>)#$1$2#s' <<<"$1"; }
-headers_of() { curl -sS -m 30 -i "$@" 2>&1 | tr -d '\r' | sed '/^$/q'; }
+# awk reads to the end: sed '/^$/q' quit early, and under pipefail tr's broken pipe failed verify at random.
+headers_of() { curl -sS -m 30 -i "$@" 2>&1 | tr -d '\r' | awk '!done { print } /^$/ { done = 1 }'; }
 
 verify_cache() { # the free article is cacheable: the cached page must not hand one reader's variant to another
     local site jar a g b ga gb id files headers
@@ -476,6 +486,7 @@ credentials() {
     echo "Terminal       $site/term/   term / $(cat "$secrets/term_password")"
     echo "Store          $site/store/   (demo readers pay test orders on the Stripe Checkout mock, card 4242)"
     echo "Stripe mock    http://localhost:$(port DEMO_STRIPE_CHECKOUT_PORT 8634)/"
+    echo "  Billing      http://localhost:$(port DEMO_STRIPE_CHECKOUT_PORT 8634)/subscriptions   (subscriptions and their clock; bin/demo.sh billing)"
     echo "Mailpit        http://localhost:$(port DEMO_MAILPIT_PORT 8635)/"
     echo "MCP Inspector  http://localhost:$(port DEMO_INSPECTOR_PORT 8636)/?MCP_INSPECTOR_API_TOKEN=$(cat "$secrets/inspector_token")"
     echo "eMCP endpoint  $site/mcp/content   (Authorization: Bearer <token>)"
@@ -520,6 +531,16 @@ case "${1:-help}" in
     e2e)
         seed e2e
         ;;
+    billing)
+        seed billing
+        ;;
+    subscribe)
+        seed subscribe "${2:-price_silver_monthly}"
+        ;;
+    clock)
+        [ $# -eq 3 ] || die "usage: bin/demo.sh clock SUB advance_paid|advance_fail|retry_paid|retry_fail|cancel_at_period_end|keep|resend|replay"
+        seed clock "$2" "$3"
+        ;;
     credentials)
         credentials
         ;;
@@ -547,7 +568,7 @@ case "${1:-help}" in
         compose "$@"
         ;;
     help | -h | --help)
-        sed -n '2,31p' "$0" | sed 's/^# \{0,1\}//'
+        sed -n '2,37p' "$0" | sed 's/^# \{0,1\}//'
         ;;
     *)
         echo "Unknown command $1; see bin/demo.sh help" >&2

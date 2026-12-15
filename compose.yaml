@@ -2,7 +2,8 @@
 # video courses, on Evolution CMS 3.5 with aLatteX, aSocialAuth and eMCP. Tiers are EVO user and
 # document groups; ads show only to visitors and Free readers. One-off virtual goods (preset packs,
 # a course, a gift card) are sold with sCommerce, aFina, aFinaStripe and aVoucher; card payments run
-# against stripe-mock and the local Checkout mock. Subscriptions come in a later slice.
+# against stripe-mock and the local Checkout mock, which also keeps Stripe Billing (subscriptions,
+# schedules, invoices and their clock) for the subscriptions of a later slice.
 #
 #   bin/demo.sh up        secrets, build, start, seed, verify (see README)
 #
@@ -69,7 +70,8 @@ services:
   stripe-mock:
     image: stripe/stripe-mock:v0.207.0
 
-  # Local Stripe Checkout mock: API proxy to stripe-mock plus the hosted pay page (:8634).
+  # Local Stripe Checkout and Billing mock: API proxy to stripe-mock, the hosted pay page, and the
+  # subscriptions stripe-mock keeps no state for, with the Subscriptions page and its clock (:8634).
   stripe-checkout:
     image: ${DEMO_IMAGE_PREFIX:-evo-saas-demo}-stripe-checkout:${DEMO_IMAGE_TAG:-dev}
     build:

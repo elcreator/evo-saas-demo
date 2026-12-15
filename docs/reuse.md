@@ -19,7 +19,7 @@ detail how to build another demo from it. This page lists what is particular to 
 | `docker/evo/entrypoint.sh` | installs EVO on first start, writes the DB config and the demo settings (aSocialAuth, aPaywall, aFina, aVoucher, test readers), publishes eMCP's and sCommerce's config, copies the templates, migrates, starts ttyd; roles `web`, `worker`, `seed` |
 | `docker/evo/scommerce-settings.php` | sCommerce settings of the stand: EUR, Virtual products, no delivery, order numbers `LENS-1001`... |
 | `docker/evo/worker.sh` | aFina deliveries, the CMS task queue and `schedule:run`, every 5 seconds |
-| `docker/stripe-checkout/` | the Stripe Checkout mock (from evo-shop-demo): the pay page, refunds and signed webhooks in front of stripe-mock; tests in `tests/` |
+| `docker/stripe-checkout/` | the Stripe Checkout mock (from evo-shop-demo): the pay page, refunds and signed webhooks in front of stripe-mock; Stripe Billing (`billing.php`, prices in `prices.json`): subscriptions, schedules, invoices and the Subscriptions page with its clock; tests in `tests/` |
 | `docker/evo/demo-package/` | the stand's own glue (`evo-saas-demo/stand`): prices per level, the sign-up confirmation, template helpers, the store's catalogue, test readers; unit tests in `tests/` |
 | `docker/site/` | the Latte templates (`views/`) and the CSS, SVG ads and posters (`assets/`) |
 | `docker/inspector/` | the MCP Inspector image |

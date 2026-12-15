@@ -11,23 +11,6 @@ declare(strict_types=1);
 
 require __DIR__ . '/harness.php';
 
-/** @return array{0: int, 1: array, 2: array<string, string>} status, JSON, headers */
-function api(string $method, string $path, array $form = [], ?string $key = null, bool $auth = true): array
-{
-    $headers = array_values(array_filter([$auth ? 'Authorization: Bearer sk_test_unit' : null, $key !== null ? "Idempotency-Key: $key" : null]));
-    [$status, , $body, $names] = request($method, $path, $form, $headers);
-    return [$status, json_decode($body, true) ?? [], $names];
-}
-
-/** Waits until aFina got $count webhooks in all; returns them. */
-function hooksUntil(int $count): array
-{
-    for ($i = 0; $i < 100 && count(hooks()) < $count; $i++) {
-        usleep(100000);
-    }
-    return hooks();
-}
-
 $meta = ['afina_refund' => '0b7a1f9e-0000-4000-8000-000000000001', 'afina_payment' => 'p1'];
 
 echo "Card refunds:\n";
@@ -147,5 +130,17 @@ if (PHP_OS_FAMILY === 'Windows') {
         'the confirmation waits for refund.created (pending) and charge.refunded: ' . implode(', ', array_column($hooks, 'type')));
     aFinaAnswers(200);
 }
+
+echo "Expired payment sessions:\n";
+forgetHooks();
+foreach ([true, false] as $sepa) {
+    $id = $sepa ? 'cs_exp_sepa' : 'cs_exp_card';
+    session($id, $sepa, ['status' => 'expired', 'webhook_ok' => true, 'log' => []]);
+    [, , $page] = request('GET', "/pay/$id");
+    request('POST', "/pay/$id", ['action' => 'confirm']);
+    check(str_contains($page, 'id="expired"') && !str_contains($page, 'id="confirm"') && !str_contains($page, 'Paid.')
+        && stored($id)['payment_status'] === 'unpaid' && stored($id)['status'] === 'expired', ($sepa ? 'SEPA' : 'card') . ': an expired session shows as expired and cannot be confirmed');
+}
+check(hooks() === [], 'no webhook was sent for them');
 
 finish();

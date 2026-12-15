@@ -1,0 +1,6 @@
+{
+  "price_silver_monthly": {"lookup_key": "silver-monthly", "product": "prod_silver", "name": "Silver", "unit_amount": 690, "currency": "eur", "interval": "month"},
+  "price_silver_yearly": {"lookup_key": "silver-yearly", "product": "prod_silver", "name": "Silver", "unit_amount": 6900, "currency": "eur", "interval": "year"},
+  "price_gold_monthly": {"lookup_key": "gold-monthly", "product": "prod_gold", "name": "Gold", "unit_amount": 1490, "currency": "eur", "interval": "month"},
+  "price_gold_yearly": {"lookup_key": "gold-yearly", "product": "prod_gold", "name": "Gold", "unit_amount": 14900, "currency": "eur", "interval": "year"}
+}

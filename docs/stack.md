@@ -129,6 +129,13 @@ aFinaStripe is its Stripe provider: Stripe Checkout in `mode=payment`, refunds t
 API, and signed webhooks at `/afina/finance/webhooks/<public id>`. Here it talks to the Checkout
 mock (`AFINA_STRIPE_API_BASE`), which proxies the API to stripe-mock.
 
+For subscriptions it is aFina's recurring provider (`RecurringPayments`): Checkout in
+`mode=subscription`, an upgrade invoiced at once, a downgrade through a subscription schedule, cancel
+and resume; every state is read back from Stripe and the subscription and invoice webhooks become
+aFina's subscription states and invoice payments. The same mock keeps Stripe Billing for it, with a clock
+per subscription (`/subscriptions` on port 8634). `bin/demo.sh billing` runs a test subscription through
+all of it; the site's pricing page does not use it yet.
+
 Shown in: [scenario 11](scenarios/11-one-off-pack-purchase.md) and [scenario 14](scenarios/14-refund-one-off-order.md).
 
 ## aVoucher
