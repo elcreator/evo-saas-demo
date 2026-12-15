@@ -392,5 +392,23 @@ $kinds = types(hooks());
 check($cut['status'] === 'canceled' && in_array('customer.subscription.deleted', $kinds, true) && !in_array('invoice.paid', $kinds, true),
     'end_behavior cancel: the subscription is canceled at the end of the schedule, no renewal invoice');
 
+// An immediate change with a negative total leaves a credit on the customer balance; the next invoices use it up.
+[, $yearly] = subscribe('price_gold_yearly', 'R5');
+[, $y0] = sub($yearly);
+$customer = $y0['customer'];
+forgetHooks();
+api('POST', "/v1/subscriptions/$yearly", ['items' => [['id' => $y0['items']['data'][0]['id'], 'price' => 'price_silver_monthly', 'quantity' => 1]],
+    'proration_behavior' => 'always_invoice', 'payment_behavior' => 'pending_if_incomplete'], 'swap-r5');
+$change = hooksUntil(1)[0]['data']['object'] ?? [];
+[, $cus] = api('GET', "/v1/customers/$customer");
+$credit = -$cus['balance'];
+check($change['amount_due'] === 0 && $change['status'] === 'paid' && $change['total'] < 0 && $change['ending_balance'] === -$credit && $credit === -$change['total'] && $credit > 690, 'yearly to monthly: the change invoice is 0 and the credit stays on the customer balance');
+forgetHooks();
+press($yearly, 'advance_paid');
+$renewal = hooksUntil(2);
+$renewed = array_values(array_filter($renewal, static fn ($h) => $h['type'] === 'invoice.paid'))[0]['data']['object'] ?? [];
+[, $cus2] = api('GET', "/v1/customers/$customer");
+check($renewed['amount_due'] === 0 && $renewed['starting_balance'] === -$credit && $renewed['ending_balance'] === -$credit + 690 && $cus2['balance'] === -$credit + 690,
+    'the next renewal uses the credit: amount due 0, the rest carries on');
 
 finish();

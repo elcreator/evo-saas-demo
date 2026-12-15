@@ -53,6 +53,7 @@ final class BillingError extends \RuntimeException
 function billing(string $mock, string $public, string $path, string $method): bool
 {
     $api = preg_match('~^/v1/(prices|subscriptions|subscription_schedules|invoices|invoice_payments)(/|$)~', $path)
+        || ($method === 'GET' && preg_match('~^/v1/customers/cus_local_[a-f0-9]+$~', $path))
         || preg_match('~^/v1/checkout/sessions/cs_[A-Za-z0-9_]+/expire$~', $path)
         || ($method === 'POST' && $path === '/v1/checkout/sessions' && (formOf('POST')['mode'] ?? null) === 'subscription')
         || ($method === 'GET' && preg_match('~^/v1/checkout/sessions/(cs_[A-Za-z0-9_]+)$~', $path, $m) && (load($m[1])['mode'] ?? null) === 'subscription');
@@ -188,6 +189,10 @@ function billingRead(string $path, array $params): array
     }
     if (preg_match('~^/v1/subscription_schedules/([A-Za-z0-9_]+)$~', $path, $m)) {
         return publicSchedule(schedule($m[1]));
+    }
+    if (preg_match('~^/v1/customers/(cus_local_[a-f0-9]+)$~', $path, $m)) {
+        $file = STORE . '/cbal_' . md5($m[1]) . '.json';
+        return ['id' => $m[1], 'object' => 'customer', 'balance' => is_file($file) ? json_decode((string) file_get_contents($file), true)['balance'] : 0, 'livemode' => false];
     }
     if (preg_match('~^/v1/invoices/([A-Za-z0-9_]+)$~', $path, $m)) {
         return publicInvoice(invoice($m[1]), in_array('payments', $expand, true));
@@ -1018,6 +1023,8 @@ function publicInvoice(array $i, bool $withPayments = false): array
         'object' => 'invoice',
         'account_country' => 'SK',
         'amount_due' => $i['amount_due'],
+        'starting_balance' => $i['starting_balance'] ?? 0,
+        'ending_balance' => $i['ending_balance'] ?? 0,
         'amount_paid' => $i['amount_paid'],
         'amount_remaining' => $paid || $i['status'] === 'void' ? 0 : $i['amount_due'],
         'attempt_count' => $i['attempt_count'],
@@ -1086,13 +1093,32 @@ function publicSession(array $s): array
 function newInvoice(array $sub, string $reason, array $lines): array
 {
     $total = array_sum(array_column($lines, 'amount'));
+    [$start, $end, $due] = useBalance($sub['customer'], $total);
     return ['id' => 'in_local_' . bin2hex(random_bytes(12)), 'subscription' => $sub['id'], 'customer' => $sub['customer'],
         'subscription_metadata' => $sub['metadata'], 'billing_reason' => $reason, 'currency' => currencyOf($sub), 'lines' => $lines,
-        // A credit larger than the charge goes to the customer balance at Stripe; nothing is due then.
-        'total' => $total, 'amount_due' => max(0, $total), 'amount_paid' => 0, 'attempt_count' => 0, 'status' => 'open',
+        'total' => $total, 'amount_due' => $due, 'starting_balance' => $start, 'ending_balance' => $end, 'amount_paid' => 0, 'attempt_count' => 0, 'status' => 'open',
         'next_payment_attempt' => null, 'paid_at' => null, 'voided_at' => null, 'created' => time(),
         'period_start' => min(array_column($lines, 'start')), 'period_end' => max(array_column($lines, 'end')),
         'intent' => null, 'payments' => [], '_seq' => hrtime(true)];
+}
+
+/**
+ * A credit larger than the charge goes to the customer balance (negative) at Stripe, and later invoices use it up
+ * before anything is charged. @return array{0: int, 1: int, 2: int} starting balance, ending balance, amount due
+ */
+function useBalance(string $customer, int $total): array
+{
+    $file = STORE . '/cbal_' . md5($customer) . '.json';
+    $record = is_file($file) ? json_decode((string) file_get_contents($file), true) : ['customer' => $customer, 'balance' => 0, 'transactions' => []];
+    $start = $record['balance'];
+    $change = $total < 0 ? $total : min($total, max(0, -$start));
+    if ($change !== 0) {
+        $record['balance'] = $start + $change;
+        $record['transactions'][] = ['id' => 'cbtxn_local_' . bin2hex(random_bytes(12)), 'object' => 'customer_balance_transaction', 'amount' => $change,
+            'ending_balance' => $record['balance'], 'type' => $total < 0 ? 'adjustment' : 'applied_to_invoice', 'created' => time()];
+        writeJson($file, $record);
+    }
+    return [$start, $start + $change, $total < 0 ? 0 : $total - $change];
 }
 
 function line(array $sub, string $price, int $quantity, int $amount, int $start, int $end, bool $proration): array
