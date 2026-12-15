@@ -349,12 +349,22 @@ check(($state['subscription']['id'] ?? '') === $checked && $state['undelivered']
     'GET /subscriptions/{id}: the JSON state for scripts');
 
 echo "Review fixes:\n";
-/** Edits the stored record of a subscription (the mock keeps no way to set its dates). */
+/**
+ * Edits the stored record of a subscription (the mock keeps no way to set its dates). The mock delivers webhooks
+ * after its answer and then writes the whole record again, so wait until its queue is empty and hold its lock.
+ */
 function tweak(string $id, array $fields): void
 {
     global $work;
     $file = "$work/store/$id.json";
+    $deadline = microtime(true) + 10;
+    while ((stored($id)['_pending'] ?? []) !== [] && microtime(true) < $deadline) {
+        usleep(50000);
+    }
+    $lock = fopen("$work/store/$id.hooks.lock", 'c');
+    flock($lock, LOCK_EX);
     file_put_contents($file, json_encode($fields + json_decode((string) file_get_contents($file), true)));
+    flock($lock, LOCK_UN);
 }
 
 // A change between a monthly and a yearly price starts a new period at the new interval, charged in full.

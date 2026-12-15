@@ -394,7 +394,8 @@ verify_level_change() { # bin/demo.sh tier on a signed-in reader: the same sessi
 
 # A page without what depends on the reader: aPaywall's ad slots and the header's account links.
 without_reader() { perl -0pe 's#<aside class="paywall-ad.*?</aside>##gs; s#(<div class="masthead__tools">).*?(</div>)#$1$2#s' <<<"$1"; }
-headers_of() { curl -sS -m 30 -i "$@" 2>&1 | tr -d '\r' | sed '/^$/q'; }
+# awk reads to the end: sed '/^$/q' quit early, and under pipefail tr's broken pipe failed verify at random.
+headers_of() { curl -sS -m 30 -i "$@" 2>&1 | tr -d '\r' | awk '!done { print } /^$/ { done = 1 }'; }
 
 verify_cache() { # the free article is cacheable: the cached page must not hand one reader's variant to another
     local site jar a g b ga gb id files headers
